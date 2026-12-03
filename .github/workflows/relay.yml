@@ -1,9 +1,13 @@
 name: relay
 
-# Deploys worker/relay.js (the sharing relay) to Cloudflare: when worker/ changes on master,
-# or by hand (Actions → relay → Run workflow). Needs two repository secrets:
+# Deploys the two Cloudflare Workers: worker/relay.js (the sharing relay) and worker/auth/
+# (the sign-in relay for GitHub), when worker/ changes on master, or by hand (Actions → relay
+# → Run workflow). Needs these repository secrets:
 #   CLOUDFLARE_API_TOKEN   a token made from the "Edit Cloudflare Workers" template
 #   CLOUDFLARE_ACCOUNT_ID  the account's id (Workers & Pages → Overview, on the right)
+#   GH_APP_CLIENT_SECRET   the GitHub App's client secret; until it is set, the sign-in relay
+#                          is not deployed (GitHub does not allow secret names that begin
+#                          with GITHUB_)
 
 on:
   push:
@@ -21,15 +25,27 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      HAS_APP_SECRET: ${{ secrets.GH_APP_CLIENT_SECRET != '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-      - run: node --test tests/relay.test.js
+      - run: node --test tests/relay.test.js tests/authrelay.test.js
       - name: Deploy
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy
+      - name: Deploy the sign-in relay
+        if: env.HAS_APP_SECRET == 'true'
+        working-directory: worker/auth
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLIENT_SECRET: ${{ secrets.GH_APP_CLIENT_SECRET }}
+        run: |
+          npx --yes wrangler@4 deploy
+          printf '%s' "$CLIENT_SECRET" | npx --yes wrangler@4 secret put GITHUB_CLIENT_SECRET

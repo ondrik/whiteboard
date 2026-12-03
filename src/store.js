@@ -13,8 +13,11 @@ const VERSION = 2;
 /**
  * @typedef {{id: string, name: string, created: number, updated: number,
  *   camera?: {x: number, y: number, zoom: number}, background?: string, nameV?: [number, string],
- *   share?: {key?: string, pwKey?: string, password?: boolean, check?: string, pub: string, d?: string}}} BoardMeta
+ *   share?: {key?: string, pwKey?: string, password?: boolean, check?: string, pub: string, d?: string},
+ *   github?: {owner: string, repo: string, branch: string, path: string, sha: string|null,
+ *     base: Record<string, string>|null, name?: string, background?: string, at?: number}}} BoardMeta
  *   `share`: the board is shared: its keys (key: in the link; pwKey: derived from the password)
+ *   `github`: the board is a file on GitHub (ui.js, merge.js)
  */
 
 let dbPromise = null;

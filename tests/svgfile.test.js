@@ -96,3 +96,20 @@ test('text and pictures from a file are checked', () => {
     assert.equal(readItem(bad, 1), null, JSON.stringify(bad).slice(0, 80));
   }
 });
+
+test('with `keep`, items keep their ids and places, where sound and unique', () => {
+  const a = makeStroke({ id: 'aaa111', tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 9, 9, 0.5], z: 17 });
+  const b = makeStroke({ id: 'bbb222', tool: 'pen', color: '#000000', size: 2, pts: [5, 0, 0.5, 9, 9, 0.5], z: 40 });
+  const svg = toSVG([a, b]);
+  const kept = fromSVG(svg, { keep: true }).items;
+  assert.deepEqual(kept.map((it) => [it.id, it.z]), [['aaa111', 17], ['bbb222', 40]]);
+  const fresh = fromSVG(svg).items;
+  assert.ok(fresh.every((it) => it.id !== 'aaa111' && it.id !== 'bbb222'), 'a plain import gets new ids');
+  // a repeated or odd id gets a new one
+  const odd = svg.replace('"bbb222"', '"aaa111"');
+  const ids = fromSVG(odd, { keep: true }).items.map((it) => it.id);
+  assert.equal(ids[0], 'aaa111');
+  assert.notEqual(ids[1], 'aaa111');
+  const bad = fromSVG(svg.replace('"aaa111"', '"../x"'), { keep: true }).items;
+  assert.notEqual(bad[0].id, '../x');
+});

@@ -272,7 +272,6 @@ button.mode { padding: 3px 8px; }
 
 
 .topright { top: 12px; right: 12px; gap: 6px; padding-left: 8px; }
-.topright .ghlink { padding: 0 2px; }
 
 .zoombar { bottom: 12px; right: 12px; }
 .zoombar select { min-height: 32px; margin-right: 4px; }
@@ -319,6 +318,20 @@ button.mode { padding: 3px 8px; }
 .sharebtn[data-status="offline"] .sharedot,
 .sharebtn[data-status="locked"] .sharedot { background: var(--bad); opacity: 1; }
 .sharepanel { left: auto; right: 12px; width: 320px; }
+.ghpanel { width: 340px; }
+#ghOut, #ghIn, #ghLinked, #ghNew { display: flex; flex-direction: column; gap: 8px; }
+#ghOut[hidden], #ghIn[hidden], #ghLinked[hidden], #ghNew[hidden] { display: none; }
+.ghpanel input[type="text"], .ghpanel input[type="password"], .ghpanel select { min-height: 30px; padding: 0 8px; }
+.ghpanel .field { display: flex; flex-direction: column; gap: 4px; color: var(--ink-soft); font-size: 12px; }
+.ghpanel button.primary { background: var(--accent); color: var(--plate); border-color: var(--accent); }
+.ghpanel button.danger { color: var(--bad); }
+.ghpanel summary { cursor: pointer; color: var(--ink-soft); }
+.ghpanel details[open] { display: flex; flex-direction: column; gap: 8px; }
+.ghpanel #ghWhere { word-break: break-all; }
+button.linkish { display: inline; min-height: 0; height: auto; padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.sharebtn[data-status="synced"] .sharedot { background: #2f9e44; opacity: 1; }
+.sharebtn[data-status="ahead"] .sharedot { background: #e8a317; opacity: 1; }
+.sharebtn[data-status="error"] .sharedot { background: var(--bad); opacity: 1; }
 #shareOff, #shareOn { display: flex; flex-direction: column; gap: 8px; }
 .sharepanel input[type="text"], .sharepanel input[type="password"], .dialog input { min-height: 30px; padding: 0 8px; }
 .sharepanel .check { display: flex; gap: 6px; align-items: center; }
@@ -360,5 +373,5 @@ body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="
 @media (max-width: 1300px) {
   .toolbar { top: auto; bottom: 60px; }
   #boardName { width: 9em; }
-  .topright .ghlink { display: none; }
 }
+#ghFiles li { display: block; padding: 2px 8px; }

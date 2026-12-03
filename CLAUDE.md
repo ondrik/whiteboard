@@ -12,7 +12,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (milestone 2) must keep it so. Live sharing goes through `worker/relay.js` (a Cloudflare
   Worker, a Durable Object per board) that only passes encrypted frames on: it must stay
   that small, keep nothing and read nothing. `worker/dev-relay.mjs` is the same for
-  localhost (no dependencies).
+  localhost (no dependencies). `worker/auth/auth.js` (meditor's sign-in relay) only trades
+  GitHub's OAuth codes and refresh tokens for tokens, adding the GitHub App's client
+  secret; it keeps nothing. Everything else talks to `api.github.com` from the browser, and
+  the token goes nowhere else.
 - `node --test tests/*.test.js` must pass with **zero `node_modules`**.
 - **Only `ui.js`, `render.js` (the canvas it is given) and `textlayer.js` (measuring text
   boxes) touch the DOM; only `store.js` touches IndexedDB.** Geometry, the camera, the board
@@ -78,6 +81,18 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - Pictures are asked for by hash (`need` / `asset`) and checked against it.
 - Pointers and laser trails are "awareness": sent, never kept.
 
+## GitHub
+
+- Sign-in (`auth.js`) is meditor's: a GitHub App through `worker/auth/`, or a personal
+  access token; `github.js` is a slim port of meditor's client, which checks every name it
+  puts into a URL.
+- A board saved to GitHub is linked to its file (`meta.github`: owner, repo, branch, path,
+  the blob `sha` last seen and `base`, a fingerprint of what the file held then). A file is
+  read with `fromSVG(text, {keep: true})`, so that its items keep their ids and places, and
+  merged with the board by `merge3` (merge.js): each side keeps its own changes, here wins
+  where both changed an item. A merge goes onto the board as one `commit` (one undo step,
+  shared like any change).
+
 ## Hosting
 
 `https://whiteboard-app.github.io/`, published from `whiteboard-app/whiteboard-app.github.io`
@@ -97,8 +112,8 @@ merge a pull request. Merging deploys the site.
 1. **Drawing (done):** pen with pressure, highlighter, stroke eraser, lasso (move, delete,
    copy/paste, recolour), pan/zoom, undo/redo, boards in the browser, .svg export/import.
    Then: partial eraser, text with LaTeX maths, pictures, resize handle, laser pointer.
-2. **Saving to GitHub**, as in meditor: open/commit a board's .svg in a repository, with
-   meditor's GitHub App sign-in and conflict handling.
+2. **Saving to GitHub (done)**, as in meditor: open/commit a board's .svg in a repository,
+   with meditor's GitHub App sign-in, merging item by item.
 3. **Live sharing (done):** an end-to-end encrypted relay rather than WebRTC (no STUN/TURN,
    works behind any NAT; the relay sees only ciphertext); "anyone with the
    link can edit" by default, with optional password (encrypted sync) and read-only links

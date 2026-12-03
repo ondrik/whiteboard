@@ -1,0 +1,13 @@
+# The sign-in relay for whiteboard (see auth.js): trades GitHub's one-time codes and refresh
+# tokens for tokens, adding the GitHub App's client secret. Stateless. Deployed by
+# .github/workflows/relay.yml, which also sets the secret GITHUB_CLIENT_SECRET.
+name = "whiteboard-auth"
+main = "auth.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+# The GitHub App's client ID (public; it is in the page too, src/config.js).
+GITHUB_CLIENT_ID = ""
+# Pages allowed to use this relay, comma-separated.
+ALLOWED_ORIGINS = "https://whiteboard-app.github.io,http://localhost:8000,http://127.0.0.1:8000"
