@@ -222,13 +222,46 @@ mtd.wb-right { text-align: right; }
   mask: radial-gradient(circle, transparent 4px, #000 4.5px);
 }
 .custom.on::before { background: var(--c); box-shadow: 0 0 0 2px var(--plate), 0 0 0 4px var(--accent); -webkit-mask: none; mask: none; }
-.custom input {
-  position: absolute; inset: 0;
-  width: 100%; height: 100%;
-  opacity: 0;
-  cursor: pointer;
+.custom { border: 0; padding: 0; background: transparent; }
+.custom[aria-expanded="true"] { background: var(--panel); }
+
+/* the colour wheel (colorwheel.js): hue round, strength out (drawn at full brightness, as
+   in Hue), brightness on the slider below */
+.panel.colorpanel { width: 240px; gap: 10px; }
+.wheel {
+  position: relative;
+  width: 216px; height: 216px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle closest-side, #fff, rgba(255, 255, 255, 0)),
+    conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  cursor: crosshair;
+  touch-action: none;
 }
-.custom:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wheel:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.wheel .thumb {
+  position: absolute; z-index: 1;
+  width: 22px; height: 22px; margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 3px #fff, 0 1px 4px 3px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.brightness {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 18px; margin: 0;
+  border-radius: 9px;
+  background: linear-gradient(to right, #000, var(--full, #fff));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+.brightness::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px #fff, 0 1px 4px 3px rgba(0, 0, 0, 0.35); }
+.brightness::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px #fff, 0 1px 4px 3px rgba(0, 0, 0, 0.35); }
+.colorrow { display: flex; gap: 8px; align-items: center; }
+.colorrow .preview { width: 30px; height: 30px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); flex: none; }
+.colorrow input { flex: 1; min-width: 0; min-height: 30px; padding: 0 8px; font-family: ui-monospace, monospace; }
+.recent { flex-wrap: wrap; }
+.recent:empty { display: none; }
 
 .size .dot { display: block; border-radius: 50%; background: currentColor; }
 .size .ring { display: block; border-radius: 50%; border: 1.5px solid currentColor; }
