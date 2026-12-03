@@ -9,7 +9,7 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, makeImage, plain, drawOrder } from './board.js';
+import { makeStroke, makeText, makeImage, makeItem, plain, drawOrder } from './board.js';
 import { parseRich, toXML } from './math.js';
 
 export const FORMAT = 'whiteboard';
@@ -128,12 +128,16 @@ export function readAssets(text) {
   return out;
 }
 
+const KEPT_ID = /^[a-z0-9]{1,40}$/;
+
 /**
  * The board kept in an SVG made by toSVG. Items get new ids, so that a file opened twice
- * does not clash with itself. Pictures whose data is missing are left out.
+ * does not clash with itself; with `keep`, they keep their ids and places (`z`) where those
+ * are sound and unique (a board on GitHub: merge.js matches items by id). Pictures whose
+ * data is missing are left out.
  * @returns {{name: string, background: string, items: import('./board.js').Item[], assets: Map<string, {type: string, base64: string}>, skipped: number}}
  */
-export function fromSVG(text) {
+export function fromSVG(text, { keep = false } = {}) {
   const m = /<metadata\b[^>]*\bid="whiteboard"[^>]*>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/metadata>/.exec(text);
   if (!m) throw new Error('This SVG is not a whiteboard file (it has no board data in it).');
   let data;
@@ -143,9 +147,17 @@ export function fromSVG(text) {
   const assets = readAssets(text);
   const raw = Array.isArray(data.items) ? data.items.slice(0, MAX_ITEMS) : [];
   const items = [];
+  const seen = new Set();
   for (const r of raw) {
-    const it = readItem(r, items.length + 1);
-    if (it && (it.kind !== 'image' || assets.has(it.asset))) items.push(it);
+    let it = readItem(r, items.length + 1);
+    if (!it || (it.kind === 'image' && !assets.has(it.asset))) continue;
+    if (keep) {
+      const id = typeof r.id === 'string' && KEPT_ID.test(r.id) && !seen.has(r.id) ? r.id : it.id;
+      const z = Number.isFinite(r.z) && Math.abs(r.z) < 1e12 ? r.z : it.z;
+      seen.add(id);
+      it = makeItem({ ...plain(it), id, z });
+    }
+    items.push(it);
   }
   const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 200) : 'Imported board';
   const background = BACKGROUNDS.includes(data.background) ? data.background : 'none';

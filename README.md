@@ -55,13 +55,16 @@ no installation, no account; your boards stay in your browser.
   clicking its name. *save .svg* (`Ctrl+S`) downloads the board as an SVG picture — it shows
   in any browser and on GitHub — with the board itself (pictures included) kept inside it, so
   that *open file…* can read it back.
+- **GitHub**: sign in (with GitHub, or with a personal access token that may read and write
+  *Contents*) and *save to GitHub* puts the board in a repository as that same .svg file.
+  The dot on the button turns amber when the board has changed since its last commit;
+  *commit* writes it, *get changes* takes in what was committed elsewhere (opening the board
+  does that too). When both changed, they are merged item by item: each side keeps its own
+  changes, and where the same item was changed on both, the change made here wins. *open a
+  board from GitHub* lists a repository's .svg files. The token stays in this browser and is
+  sent only to GitHub.
 
 It installs as an app (the browser's *install* button) and then starts without a network.
-
-## Coming
-
-Saving boards to a GitHub repository (as [meditor](https://github.com/meditor-app/meditor-app.github.io)
-does for Markdown).
 
 ## Licence
 
@@ -82,5 +85,20 @@ while no one draws). The `relay` workflow deploys it when `worker/` changes on `
 by hand (*Actions → relay → Run workflow*); it needs the repository secrets
 `CLOUDFLARE_API_TOKEN` (a token from the *Edit Cloudflare Workers* template) and
 `CLOUDFLARE_ACCOUNT_ID`. By hand: `cd worker && npx wrangler deploy`.
+
+*Sign in with GitHub* needs a GitHub App and the sign-in relay (`worker/auth/`, a stateless
+Worker that adds the app's client secret when trading GitHub's one-time codes for tokens,
+as in meditor). Without them only personal access tokens are offered. To set them up:
+
+1. Create the app (for the `whiteboard-app` organization: *Settings → Developer settings →
+   GitHub Apps → New GitHub App*). Homepage `https://whiteboard-app.github.io/`; callback
+   URLs `https://whiteboard-app.github.io/` and `http://localhost:8000/`; *Expire user
+   authorization tokens* on; *Request user authorization (OAuth) during installation* on;
+   webhook off; *Repository permissions → Contents: Read and write*; installable on any
+   account.
+2. Put its client ID and URL name into `src/config.js` (`GITHUB_APP`) and the client ID
+   into `worker/auth/wrangler.toml` (`GITHUB_CLIENT_ID`).
+3. Generate a client secret and keep it as the repository secret `GH_APP_CLIENT_SECRET`;
+   the `relay` workflow then deploys the sign-in relay too.
 
 See [CLAUDE.md](CLAUDE.md) for the rules the code keeps.

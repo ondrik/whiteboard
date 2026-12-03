@@ -4,7 +4,7 @@
 // the site is picked up on the next start whenever online; the copy is only used when the
 // network fails. Boards live in IndexedDB, not here.
 
-const CACHE = 'whiteboard-v5';
+const CACHE = 'whiteboard-v6';
 const SHELL = [
   './',
   'manifest.webmanifest',
@@ -28,6 +28,9 @@ const SHELL = [
   'src/net.js',
   'src/config.js',
   'src/colorwheel.js',
+  'src/auth.js',
+  'src/github.js',
+  'src/merge.js',
   'icons/icon.svg',
   'icons/icon-192.png',
 ];

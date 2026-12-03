@@ -11,11 +11,14 @@ import { boardFromHash, parseHash, hashFor, shareHash, fileName } from './nav.js
 import { Replica, cmp } from './sync.js';
 import { Session } from './session.js';
 import { RelayTransport, TabTransport, both } from './net.js';
-import { relayFor } from './config.js';
+import { relayFor, GITHUB_APP } from './config.js';
 import { newSecrets, linkKey, passwordKey, passwordCheck, exportKey, signingKey, verifyingKey } from './crypto.js';
 import { fit } from './camera.js';
 import { hsvToHex, hexToHsv, normalHex, wheelAt, wheelPoint, remember } from './colorwheel.js';
 import * as store from './store.js';
+import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
+import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
+import { merge3, fingerprint } from './merge.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -111,6 +114,7 @@ async function flush() {
   meta.updated = Date.now();
   meta.camera = { ...editor.camera };
   try { await store.saveChange({ ...meta }, removed, records); } catch (err) { saveFailed(err); }
+  if (meta.github) updateGitHub();
 }
 
 // ---- boards -------------------------------------------------------------------
@@ -157,6 +161,8 @@ async function openBoard(id) {
   localStorage.setItem(LAST, id);
   showMeta();
   if (!$('boardsPanel').hidden) await fillBoardList();
+  updateGitHub();
+  ghCheck();
   await connect();
 }
 
@@ -544,16 +550,20 @@ const dataURL = (blob) => new Promise((resolve, reject) => {
   r.readAsDataURL(blob);
 });
 
-async function exportSVG() {
-  if (!meta) return;
-  finishEdit();
-  const items = editor.board.all();
+/** The board as an .svg document, its pictures inside. */
+async function boardSVG(items) {
   const assets = new Map();
   for (const id of new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))) {
     const blob = await store.getAsset(id);
     if (blob) assets.set(id, await dataURL(blob));
   }
-  const svg = toSVG(items, { name: meta.name, background: renderer.background }, assets);
+  return toSVG(items, { name: meta.name, background: renderer.background }, assets);
+}
+
+async function exportSVG() {
+  if (!meta) return;
+  finishEdit();
+  const svg = await boardSVG(editor.board.all());
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   const a = document.createElement('a');
   a.href = url;
@@ -564,12 +574,13 @@ async function exportSVG() {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-async function importFile(file) {
-  let data;
-  try { data = fromSVG(await file.text()); } catch (err) { toast(err.message, 8000); return; }
-  const m = newMeta(newId(), data.name);
-  m.background = data.background;
-  // the pictures: kept under the hash of their bytes (which a file cannot lie about)
+/**
+ * A board file's contents (svgfile.js's fromSVG; throws when it is none), its pictures kept
+ * in this browser under the hash of their bytes (which a file cannot lie about). `keep`: the
+ * items keep their ids (a file on GitHub, merged by id).
+ */
+async function readBoardFile(text, keep = false) {
+  const data = fromSVG(text, { keep });
   const rename = new Map();
   for (const [id, { type, base64 }] of data.assets) {
     const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
@@ -578,12 +589,344 @@ async function importFile(file) {
     rename.set(id, real);
   }
   data.items = data.items.map((it) => (it.kind === 'image' ? makeItem({ ...it, asset: rename.get(it.asset) }) : it));
+  return data;
+}
+
+/** Keep a board read from a file as a new board here, and open it. */
+async function addBoard(data, extra = {}) {
+  const m = { ...newMeta(newId(), data.name), ...extra };
+  m.background = data.background;
   const b = data.items.reduce((acc, it) => acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox], null);
   if (b) m.camera = fit(b, innerWidth, innerHeight);
   await store.saveChange(m, [], data.items.map(plain));
   if (data.skipped) toast(`${data.skipped} item(s) in the file could not be read and were left out.`);
   location.hash = hashFor(m.id);
   toggleBoards(false);
+}
+
+async function importFile(file) {
+  let data;
+  try { data = await readBoardFile(await file.text()); } catch (err) { toast(err.message, 8000); return; }
+  await addBoard(data);
+}
+
+// ---- GitHub -------------------------------------------------------------------
+//
+// A board saved to GitHub is linked to a file (`meta.github`: owner, repo, branch, path; the
+// blob `sha` last seen, and `base`, what the file held then: see merge.js). Committing first
+// takes in what was committed elsewhere since, merging item by item.
+
+const credStore = credentialStore(() => localStorage, () => sessionStorage);
+const auth = new Auth(GITHUB_APP, credStore);
+const PENDING = 'whiteboard:signin';
+let gh = null, ghUser = '', ghRepos = null, ghBusy = false;
+
+const installUrl = () => `https://github.com/apps/${encodeURIComponent(GITHUB_APP.slug)}/installations/new`;
+const fileUrl = (g) => `https://github.com/${g.owner}/${g.repo}/blob/${encodeURIComponent(g.branch)}/${g.path.split('/').map(encodeURIComponent).join('/')}`;
+
+/** Whoever the stored credentials say, checked with GitHub. */
+async function useCredentials() {
+  gh = null;
+  ghUser = '';
+  ghRepos = null;
+  if (!auth.creds) return;
+  const g = new GitHub(auth);
+  try {
+    ghUser = (await g.user()).login;
+    gh = g;
+  } catch (e) {
+    if (!keepSignIn(e)) auth.signOut();
+    throw e;
+  }
+}
+
+async function signInWithToken() {
+  const token = $('ghToken').value.trim();
+  if (!token) return;
+  try {
+    const user = await new GitHub(token).user();
+    auth.usePat(token);
+    gh = new GitHub(auth);
+    ghUser = user.login;
+    ghRepos = null;
+    $('ghToken').value = '';
+    updateGitHub();
+    ghCheck();
+  } catch (e) { toast(`GitHub did not take the token: ${e.message}`, 8000); }
+}
+
+async function signInWithGitHub() {
+  try {
+    finishEdit();
+    await flush();
+    const { url, pending } = await auth.begin(location.href);
+    sessionStorage.setItem(PENDING, JSON.stringify({ ...pending, hash: location.hash }));
+    location.assign(url);
+  } catch (e) { toast(e.message, 8000); }
+}
+
+/** Back from github.com (?code=…&state=…, or the app installed): what it says; the address cleaned. */
+function takeSignInReturn() {
+  if (!signInReturn(location.search, null)) return null;
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem(PENDING) || 'null'); sessionStorage.removeItem(PENDING); } catch { /* none */ }
+  const back = signInReturn(location.search, pending);
+  // the code is single-use, and should not stay in the address or the history
+  history.replaceState(null, '', location.pathname + (pending?.hash || location.hash));
+  return { back, pending };
+}
+
+async function finishSignIn({ back, pending }) {
+  if (back.kind === 'ignore') return;
+  if (back.kind === 'error') { toast(`GitHub did not sign you in: ${back.message}`, 8000); return; }
+  if (back.kind === 'installed') { ghRepos = null; toast('The app can now see the repositories you chose.'); return; }
+  let issued = false;
+  try {
+    credStore.remember = true;
+    await auth.complete(back.code, back.state, pending);
+    issued = true;
+    await useCredentials();
+    const inst = await gh.request('GET', '/user/installations?per_page=1').catch(() => null);
+    toast(inst && inst.total_count === 0
+      ? `Signed in as ${ghUser}. Now let the app see the repositories to keep boards in (in the GitHub panel).`
+      : `Signed in as ${ghUser}.`, 8000);
+  } catch (e) {
+    if (issued && !keepSignIn(e)) auth.signOut();
+    toast(e.message, 8000);
+  }
+}
+
+function signOut() {
+  auth.signOut();
+  gh = null;
+  ghUser = '';
+  ghRepos = null;
+  updateGitHub();
+}
+
+/** Has the board changed since it last agreed with its file? */
+function changedSinceSync(g) {
+  if (meta.name !== g.name || renderer.background !== g.background) return true;
+  const fp = fingerprint(editor.board.all());
+  const base = g.base ?? {};
+  const keys = Object.keys(fp);
+  return keys.length !== Object.keys(base).length || keys.some((k) => fp[k] !== base[k]);
+}
+
+/** The button's dot, and the panel when it is open. */
+function updateGitHub() {
+  if (!meta) return;
+  const g = meta.github ?? null;
+  const btn = $('ghBtn');
+  const status = !g ? 'off' : changedSinceSync(g) ? 'ahead' : 'synced';
+  btn.dataset.status = status;
+  btn.title = !g ? 'save this board to a GitHub repository'
+    : status === 'ahead' ? `changed since the last commit to ${g.owner}/${g.repo}` : `the same as ${g.path} in ${g.owner}/${g.repo}`;
+  if ($('ghPanel').hidden) return;
+  $('ghOut').hidden = !!gh;
+  $('ghIn').hidden = !gh;
+  $('ghAppRow').hidden = !auth.enabled;
+  if (!gh) return;
+  $('ghUser').textContent = ghUser;
+  $('ghLinked').hidden = !g;
+  $('ghNew').hidden = !!g;
+  $('ghInstallNote').hidden = !(auth.kind === 'app' && GITHUB_APP.slug);
+  $('ghInstall').href = installUrl();
+  if (g) {
+    $('ghWhere').textContent = `${g.owner}/${g.repo}: ${g.path} (${g.branch})`;
+    $('ghWhere').href = fileUrl(g);
+    $('ghState').textContent = status === 'ahead' ? 'Changed here since the last commit.'
+      : `The same as on GitHub${g.at ? ` (as of ${new Date(g.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })})` : ''}.`;
+    $('ghMessage').placeholder = `Update ${meta.name}`;
+  } else {
+    if (!$('ghPath').value || $('ghPath').dataset.auto === '1') { $('ghPath').value = `boards/${fileName(meta.name)}`; $('ghPath').dataset.auto = '1'; }
+    fillRepos($('ghRepo'), true);
+  }
+}
+
+/** The repositories into a <select>; `branch`: also set the branch field to its default. */
+async function fillRepos(select, branch = false) {
+  if (select.options.length && ghRepos) return;
+  try {
+    ghRepos ??= await gh.repos();
+  } catch (e) { toast(e.message, 8000); return; }
+  const keep = select.value;
+  select.replaceChildren(...ghRepos.map((r) => {
+    const o = document.createElement('option');
+    o.value = r.full;
+    o.textContent = r.full + (r.private ? ' (private)' : '');
+    return o;
+  }));
+  if (ghRepos.some((r) => r.full === keep)) select.value = keep;
+  if (branch) $('ghBranch').value = ghRepos.find((r) => r.full === select.value)?.defaultBranch ?? '';
+}
+
+function toggleGitHub(show = $('ghPanel').hidden) {
+  $('ghPanel').hidden = !show;
+  $('ghBtn').setAttribute('aria-expanded', String(show));
+  if (show) updateGitHub();
+}
+
+/** Do one GitHub thing at a time, and say what went wrong. */
+async function ghTask(fn) {
+  if (ghBusy || !gh || !meta) return;
+  ghBusy = true;
+  $('ghPanel').classList.add('busy');
+  try { await fn(); } catch (e) {
+    console.error(e);
+    toast(e.message, 8000);
+  } finally {
+    ghBusy = false;
+    $('ghPanel').classList.remove('busy');
+    updateGitHub();
+  }
+}
+
+/** Take in the file as it is on GitHub now (`remote`), merged with the board here (merge.js). */
+async function mergeIn(g, remote) {
+  let data;
+  try { data = await readBoardFile(remote.text, true); } catch (e) { throw new Error(`${g.path} on GitHub is not a board: ${e.message}`); }
+  const m = merge3(g.base, editor.board.all(), data.items);
+  if (m.remove.length || m.add.length) editor.board.commit(m.remove, m.add);
+  // a new name or paper there, where they were not changed here
+  if (data.name !== g.name && meta.name === g.name) { meta.name = data.name; meta.nameV = replica.tick(); showMeta(); session?.renamed(); }
+  if (data.background !== g.background && renderer.background === g.background) { renderer.background = data.background; meta.background = data.background; renderer.request(); showMeta(); }
+  Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background });
+  return m;
+}
+
+const conflictNote = (m) => (m.conflicts ? ` ${m.conflicts} item(s) changed on both sides were kept as they are here.` : '');
+
+/** Write the board to its file (`g`), taking in first what was committed there meanwhile. */
+async function ghWrite(g, message) {
+  finishEdit();
+  await flush();
+  for (let attempt = 0; ; attempt++) {
+    const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    let note = '';
+    if (remote && remote.sha !== g.sha) note = ` Merged with what was committed there meanwhile.${conflictNote(await mergeIn(g, remote))}`;
+    const items = editor.board.all();
+    const svg = await boardSVG(items);
+    try {
+      const r = await gh.putFile(g.owner, g.repo, g.path, { text: svg, message, branch: g.branch, sha: remote?.sha });
+      Object.assign(g, { sha: r.sha, base: fingerprint(items), name: meta.name, background: renderer.background, at: Date.now() });
+      meta.github = g;
+      await store.putBoard({ ...meta });
+      toast(`Committed to ${g.owner}/${g.repo}.${note}`, note ? 8000 : 4000);
+      return;
+    } catch (e) {
+      if (isConflict(e) && attempt < 2) continue; // committed there just now: once more
+      throw e;
+    }
+  }
+}
+
+function ghSaveNew() {
+  return ghTask(async () => {
+    const repo = ghRepos?.find((r) => r.full === $('ghRepo').value);
+    if (!repo) throw new Error('Choose a repository.');
+    const branch = $('ghBranch').value.trim() || repo.defaultBranch;
+    let path = $('ghPath').value.trim().replace(/^\/+/, '');
+    if (!/\.svg$/i.test(path)) path += '.svg';
+    if (!isSafePath(path)) throw new Error(`“${path}” cannot be a file’s path.`);
+    if (!isSafeRef(branch)) throw new Error(`“${branch}” cannot be a branch.`);
+    const g = { owner: repo.owner, repo: repo.name, branch, path, sha: null, base: null, name: meta.name, background: renderer.background };
+    const there = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    if (there && !confirm(`${path} is already in ${repo.full}. Put this board together with the one there?`)) return;
+    await ghWrite(g, `Add ${meta.name}`);
+  });
+}
+
+async function pullFrom(g, remote) {
+  const m = await mergeIn(g, remote);
+  g.at = Date.now();
+  meta.github = g;
+  await store.putBoard({ ...meta });
+  toast(`Took in the changes from GitHub.${conflictNote(m)}`, m.conflicts ? 8000 : 4000);
+}
+
+function ghCommit() {
+  return ghTask(async () => {
+    const g = meta.github;
+    if (!g) return;
+    if (!changedSinceSync(g)) {
+      const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+      if (remote) {
+        if (remote.sha !== g.sha) await pullFrom(g, remote);
+        else toast('Nothing to commit: the board is as on GitHub.');
+        return;
+      }
+    }
+    await ghWrite(g, $('ghMessage').value.trim() || `Update ${meta.name}`);
+    $('ghMessage').value = '';
+  });
+}
+
+/** Take in what was committed to the board's file elsewhere. `quiet`: say nothing when there is nothing. */
+function ghPull(quiet = false) {
+  return ghTask(async () => {
+    const g = meta.github;
+    if (!g) return;
+    const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    if (!remote) { if (!quiet) toast(`${g.path} is not in ${g.owner}/${g.repo} (${g.branch}) any more. Commit to write it again.`, 8000); return; }
+    if (remote.sha === g.sha) { if (!quiet) toast('Nothing new on GitHub.'); return; }
+    await pullFrom(g, remote);
+  });
+}
+
+/** A linked board was opened, or the sign-in came: catch up with GitHub, quietly. */
+function ghCheck() {
+  if (gh && meta?.github && navigator.onLine !== false) ghPull(true);
+}
+
+function ghUnlink() {
+  const g = meta?.github;
+  if (!g || !confirm(`Forget that this board is ${g.path} in ${g.owner}/${g.repo}? The board stays here, and the file stays on GitHub.`)) return;
+  delete meta.github;
+  store.putBoard({ ...meta }).catch(saveFailed);
+  updateGitHub();
+}
+
+/** The .svg files of the repository chosen under "open a board from GitHub". */
+async function listGitHubFiles() {
+  const repo = ghRepos?.find((r) => r.full === $('ghOpenRepo').value);
+  const list = $('ghFiles');
+  list.replaceChildren();
+  if (!repo) return;
+  let r;
+  try { r = await gh.svgFiles(repo.owner, repo.name, repo.defaultBranch); } catch (e) { toast(e.message, 8000); return; }
+  if (!r.files.length) {
+    const li = document.createElement('li');
+    li.textContent = 'No .svg files here.';
+    list.append(li);
+    return;
+  }
+  list.replaceChildren(...r.files.map((f) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linkish';
+    b.textContent = f.path;
+    b.addEventListener('click', () => openFromGitHub(repo, f.path));
+    li.append(b);
+    return li;
+  }));
+}
+
+function openFromGitHub(repo, path) {
+  return ghTask(async () => {
+    const g = { owner: repo.owner, repo: repo.name, branch: repo.defaultBranch, path };
+    // already here: open that board (which catches up)
+    const mine = (await store.listBoards()).find((b) => b.github && ['owner', 'repo', 'branch', 'path'].every((k) => b.github[k] === g[k]));
+    if (mine) { toggleGitHub(false); location.hash = hashFor(mine.id); return; }
+    const remote = await gh.getFile(g.owner, g.repo, g.path, g.branch);
+    if (!remote) throw new Error(`${path} is not there any more.`);
+    let data;
+    try { data = await readBoardFile(remote.text, true); } catch (e) { throw new Error(`${path} is not a board: ${e.message}`); }
+    Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background, at: Date.now() });
+    toggleGitHub(false);
+    await addBoard(data, { github: g });
+  });
 }
 
 // ---- toolbar ------------------------------------------------------------------
@@ -976,6 +1319,7 @@ function wireCanvas(canvas) {
     toggleBoards(false);
     toggleShare(false);
     toggleColor(false);
+    toggleGitHub(false);
     document.activeElement?.blur?.();
     active = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
@@ -1073,7 +1417,7 @@ function onKeyDown(e) {
   }
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
-  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleColor(false); return act(() => editor.clearSelection()); }
+  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleColor(false); toggleGitHub(false); return act(() => editor.clearSelection()); }
   const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', k: 'laser' };
   if (tools[k] && !e.shiftKey && !(readOnly() && !['pan', 'laser'].includes(tools[k]))) act(() => editor.setTool(tools[k]));
 }
@@ -1142,7 +1486,23 @@ export function start() {
     if (meta) { meta.background = e.target.value; store.putBoard({ ...meta }).catch(saveFailed); }
   });
 
-  $('shareBtn').addEventListener('click', () => toggleShare());
+  $('shareBtn').addEventListener('click', () => { toggleGitHub(false); toggleShare(); });
+  $('ghBtn').addEventListener('click', () => { toggleShare(false); toggleGitHub(); });
+  $('ghSignIn').addEventListener('click', signInWithGitHub);
+  $('ghTokenUse').addEventListener('click', signInWithToken);
+  $('ghToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); signInWithToken(); } });
+  $('ghSignOut').addEventListener('click', signOut);
+  $('ghSave').addEventListener('click', ghSaveNew);
+  $('ghCommit').addEventListener('click', ghCommit);
+  $('ghMessage').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ghCommit(); } });
+  $('ghPull').addEventListener('click', () => ghPull());
+  $('ghUnlink').addEventListener('click', ghUnlink);
+  $('ghRepo').addEventListener('change', () => { $('ghBranch').value = ghRepos?.find((r) => r.full === $('ghRepo').value)?.defaultBranch ?? ''; });
+  $('ghPath').addEventListener('input', () => { $('ghPath').dataset.auto = '0'; });
+  $('ghOpen').addEventListener('toggle', async () => { if ($('ghOpen').open && gh) { await fillRepos($('ghOpenRepo')); listGitHubFiles(); } });
+  $('ghOpenRepo').addEventListener('change', listGitHubFiles);
+  auth.onchange = () => { useCredentials().catch(() => {}).finally(updateGitHub); };
+  addEventListener('storage', (e) => { if (e.key === AUTH_KEY || e.key === null) auth.sync(); });
   $('shareStart').addEventListener('click', startSharing);
   $('sharePasswordOn').addEventListener('change', (e) => { $('sharePassword').disabled = !e.target.checked; if (e.target.checked) $('sharePassword').focus(); });
   $('copyEdit').addEventListener('click', () => copyLink(true));
@@ -1166,5 +1526,10 @@ export function start() {
   addEventListener('hashchange', navigate);
   addEventListener('pagehide', () => { finishEdit(); flush(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  // back from signing in to GitHub: the address is cleaned (and the board's put back) first
+  const back = takeSignInReturn();
   navigate();
+  (back ? finishSignIn(back) : useCredentials())
+    .catch((e) => toast(`GitHub: ${e.message}`, 8000))
+    .finally(() => { updateGitHub(); ghCheck(); });
 }
