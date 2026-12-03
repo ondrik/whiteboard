@@ -31,6 +31,7 @@ const SHELL = [
   'src/auth.js',
   'src/github.js',
   'src/merge.js',
+  'src/version.js',
   'src/pdf.js',
   'src/surface.js',
   'icons/icon.svg',
