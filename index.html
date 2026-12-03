@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Content Security Policy (GitHub Pages cannot send it as a header): scripts and styles
+     only from this site, nothing inline, and no network access beyond this site. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>whiteboard</title>
+<meta name="description" content="An infinite whiteboard to write and draw on, in the browser.">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14202a">
+<link rel="stylesheet" href="src/app.css">
+<script type="module" src="src/main.js"></script>
+</head>
+<body>
+<canvas id="board" class="board tool-pen" aria-label="the board: draw here"></canvas>
+
+<header class="float topleft">
+  <button id="boardsBtn" type="button" class="icon" title="your boards" aria-label="your boards" aria-expanded="false" aria-controls="boardsPanel">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+  <input id="boardName" type="text" spellcheck="false" aria-label="board name" title="the board's name: click to rename">
+</header>
+
+<section id="boardsPanel" class="float panel" hidden aria-label="boards">
+  <div class="row">
+    <button id="newBoard" type="button" title="start an empty board">＋ new board</button>
+    <button id="importBtn" type="button" title="open a board saved as .svg">open file…</button>
+    <input id="importFile" type="file" accept=".svg,image/svg+xml" hidden>
+  </div>
+  <ul id="boardList" class="boardlist"></ul>
+  <p class="note">Boards are kept in this browser. <em>save .svg</em> makes a file you can keep, share or put on GitHub; <em>open file…</em> reads it back.</p>
+</section>
+
+<nav class="float toolbar" aria-label="tools">
+  <div class="group" role="group" aria-label="tool">
+    <button type="button" class="icon" data-tool="pen" title="pen (P)" aria-label="pen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.6L16.5 4.1a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M14.5 6l3.5 3.5"/></svg>
+    </button>
+    <button type="button" class="icon" data-tool="highlighter" title="highlighter (H)" aria-label="highlighter">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l-3 3h-3l2-4z"/><path d="M9 15l-2.5-2.5 9-9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8z"/><path d="M3 21h18" class="mark"/></svg>
+    </button>
+    <button type="button" class="icon" data-tool="eraser" title="eraser: takes whole strokes (E)" aria-label="eraser">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 20l-4.6-4.6a2 2 0 0 1 0-2.8L13.2 3.3a2 2 0 0 1 2.8 0l4.7 4.7a2 2 0 0 1 0 2.8L11 20z"/><path d="M8.5 20H20"/><path d="M8.3 8.2l7.5 7.5"/></svg>
+    </button>
+    <button type="button" class="icon" data-tool="lasso" title="lasso: select, then drag to move (S)" aria-label="lasso">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16.5C4.6 15.3 3 13.3 3 11c0-3.9 4-7 9-7s9 3.1 9 7-4 7-9 7c-1 0-2-.1-2.9-.4" stroke-dasharray="3 2.6"/><path d="M8 15.5c-1.6 0-2.5 1-2.5 2.2S6.6 20 8 20c1.3 0 1.8-1 1.5-2.2"/></svg>
+    </button>
+    <button type="button" class="icon" data-tool="pan" title="hand: drag the board (or hold Space)" aria-label="hand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12m0-7.5v-1a1.5 1.5 0 0 1 3 0V12m0-7a1.5 1.5 0 0 1 3 0v7m0-4.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-4.9-2.5L4 14.2a1.6 1.6 0 0 1 2.4-2.1L8 13.5"/></svg>
+    </button>
+  </div>
+  <div class="group" role="group" aria-label="colour">
+    <span id="swatches" class="swatches"></span>
+    <label class="custom" title="another colour">
+      <input id="customColor" type="color" aria-label="another colour">
+    </label>
+  </div>
+  <div class="group" role="group" aria-label="width" id="sizes"></div>
+  <div class="group" role="group" aria-label="history">
+    <button id="undo" type="button" class="icon" title="undo (Ctrl+Z)" aria-label="undo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+    </button>
+    <button id="redo" type="button" class="icon" title="redo (Ctrl+Shift+Z)" aria-label="redo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+    </button>
+  </div>
+</nav>
+
+<div class="float topright">
+  <button id="exportBtn" type="button" title="save the board as an .svg file (Ctrl+S): a picture, with the board kept inside it">save .svg</button>
+  <a class="ghlink" href="https://github.com/ondrik/whiteboard" title="source on GitHub">source</a>
+  <button id="theme" type="button" class="icon" title="switch light / dark theme" aria-label="switch light / dark theme">◐</button>
+</div>
+
+<div class="float zoombar" role="group" aria-label="view">
+  <select id="background" title="the paper" aria-label="paper">
+    <option value="none">plain</option>
+    <option value="dots">dots</option>
+    <option value="grid">grid</option>
+    <option value="lines">lines</option>
+  </select>
+  <button id="zoomOut" type="button" class="icon" title="zoom out (Ctrl+−)" aria-label="zoom out">−</button>
+  <button id="zoomLabel" type="button" class="zoomlabel" title="back to 100 % (Ctrl+0)">100 %</button>
+  <button id="zoomIn" type="button" class="icon" title="zoom in (Ctrl+=)" aria-label="zoom in">+</button>
+  <button id="zoomFit" type="button" title="show the whole board, or the selection (Shift+1)">fit</button>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

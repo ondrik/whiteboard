@@ -1,0 +1,67 @@
+# whiteboard — project conventions
+
+A static web page (GitHub Pages): an infinite board to write and draw on, in the spirit of
+GoodNotes but without pages. Conventions follow meditor (`~/meditor`), whose palette it
+shares and whose GitHub sign-in it is meant to reuse (milestone 2).
+
+## Hard constraints
+
+- **No runtime dependencies. No CDN. No build step.** `index.html` loads native ES modules
+  from `src/`; Pages serves exactly those files.
+- **No server.** Boards are kept in the browser (IndexedDB, `src/store.js`). Saving to GitHub
+  (milestone 2) and live sharing (milestone 3) must keep it so: a relay may only be as small
+  and stateless as meditor's `worker/relay.js`.
+- `node --test tests/*.test.js` must pass with **zero `node_modules`**.
+- **Only `ui.js` (and `render.js`, which draws on the canvas it is given) touch the DOM; only
+  `store.js` touches IndexedDB.** Geometry, the camera, the board and its history, the editor
+  (tools and gestures), the file format and navigation are pure modules with headless tests;
+  `tests/app.test.js` checks this.
+- **Board files are untrusted.** `svgfile.js`'s `fromSVG` reads only the JSON in
+  `<metadata id="whiteboard">` and rebuilds every item through `readItem`, which checks every
+  field; keep it so for any new kind of item. In `toSVG`, the JSON has `<` and `>` escaped,
+  so that it holds no markup and cannot end its CDATA block.
+- `index.html` carries a Content Security Policy (a `<meta>`; Pages cannot send headers): no
+  inline scripts, styles, style attributes or handlers (setting `el.style` from a module is
+  fine), and network access only to this site. A new host (GitHub's API, a relay) must be
+  added there too.
+- It installs as an app (`manifest.webmanifest`, `sw.js`). A new file in `src/` must also go
+  into `SHELL` in `sw.js` (a test checks), and a new top-level file the page needs must be
+  copied in `.github/workflows/pages.yml`. The PNG icons are rendered from `icons/icon.svg`
+  and `icons/icon-maskable.svg` with `rsvg-convert`.
+
+## How it works, briefly
+
+- World coordinates are unbounded; a camera `{x, y, zoom}` maps them to the window.
+- A stroke is `[x, y, pressure, …]`. It is drawn as a smooth curve through the midpoints of
+  its points, cut into runs of one width (widths in 8 % steps): the same SVG path data feeds
+  `Path2D` and the exported file.
+- Items are frozen; every change is "replace these items by those", which gives undo/redo
+  for free. Gestures that make several changes (an eraser drag) share a history `group`.
+- `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
+  live layer (stroke in progress, lasso, selection, eraser) on top every frame.
+- The board itself is always paper-coloured; the theme changes only the controls.
+
+## Hosting
+
+For now `https://ondrik.github.io/whiteboard/`, published from `ondrik/whiteboard` by
+`.github/workflows/pages.yml`. That origin is shared with Ondra's other Pages sites (and so
+are its IndexedDB and local storage, whose keys are prefixed `whiteboard:`). Before GitHub
+sign-in is added, the site moves to an origin of its own (like `meditor-app.github.io`), so
+that tokens are not shared with other pages.
+
+## Workflow
+
+`master` is protected: every change goes through a pull request (opened as a draft), CI's
+`test` job must pass, and Ondra merges by hand on GitHub. Never push to `master`, and never
+merge a pull request. Merging deploys the site.
+
+## Plan
+
+1. **Drawing (done):** pen with pressure, highlighter, stroke eraser, lasso (move, delete,
+   copy/paste, recolour), pan/zoom, undo/redo, boards in the browser, .svg export/import.
+2. **Saving to GitHub**, as in meditor: open/commit a board's .svg in a repository, with
+   meditor's GitHub App sign-in and conflict handling.
+3. **Live sharing:** peer to peer (WebRTC) with a small signalling relay; "anyone with the
+   link can edit" by default, with optional password (encrypted sync) and read-only links
+   (signed changes).
+Later: partial eraser, text, shapes, images, PDF/PNG export, touch and Apple Pencil.

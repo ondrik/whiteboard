@@ -1,0 +1,292 @@
+// Drawing the board on the canvas.
+//
+// The board is drawn in tiles of 256 × 256 device pixels, kept between frames: panning only
+// pastes tiles, and a change redraws just the tiles it touches. Tiles come in zoom levels
+// (powers of two); a frame uses the level at or just above the screen's resolution and
+// scales it down by at most half, so ink stays sharp. A tile that is missing (and cannot be
+// drawn within this frame's time) is stood in for by a coarser one, or by its old self.
+//
+// Over the tiles go the paper's pattern (beneath, in fact: tiles are transparent) and what
+// the editor draws live: the stroke in progress, the lasso, the selection, the eraser.
+//
+// Browser only (canvas); the geometry it draws is tested in geometry.test.js.
+
+import { strokeRuns, simplePath, intersects } from './geometry.js';
+import { viewRect } from './camera.js';
+import { PAPER, HIGHLIGHT_OPACITY } from './svgfile.js';
+
+const TILE = 256;
+const MAX_TILES = 320; // ~80 MB of pixels at most
+const BUDGET_MS = 10; // tile drawing per frame; the rest waits for the next frame
+
+/** @typedef {import('./board.js').Item} Item */
+
+const pathCache = new WeakMap();
+function runsOf(item) {
+  let r = pathCache.get(item);
+  if (!r) {
+    r = strokeRuns(item.tool, item.size, item.pts).map(({ w, d }) => ({ w, p: new Path2D(d) }));
+    pathCache.set(item, r);
+  }
+  return r;
+}
+
+function hexAlpha(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// Below this many device pixels per world unit, strokes are drawn as plain polylines.
+const DETAIL_SCALE = 0.35;
+const simpleCache = new WeakMap();
+/** The item as a plain polyline for drawing at `scale` (a power of two). */
+function simpleOf(item, scale) {
+  let m = simpleCache.get(item);
+  if (!m) simpleCache.set(item, (m = new Map()));
+  let r = m.get(scale);
+  if (!r) {
+    r = [{ w: item.size, p: new Path2D(simplePath(item.pts, 1.5 / scale)) }];
+    m.set(scale, r);
+  }
+  return r;
+}
+
+/** Draw one stroke (an item, or the one being drawn) with the context's current transform. */
+export function drawStroke(ctx, s, runs = runsOf(s)) {
+  const hl = s.tool === 'highlighter';
+  ctx.globalCompositeOperation = hl ? 'multiply' : 'source-over';
+  ctx.strokeStyle = hl ? hexAlpha(s.color, HIGHLIGHT_OPACITY) : s.color;
+  for (const { w, p } of runs) {
+    ctx.lineWidth = w;
+    ctx.stroke(p);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function prepare(ctx) {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+}
+
+export class Renderer {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {import('./editor.js').Editor} editor
+   */
+  constructor(canvas, editor) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.editor = editor;
+    this.dpr = 1;
+    this.background = 'dots';
+    this.accent = '#a1155b';
+    /** @type {Map<string, {canvas: HTMLCanvasElement|null, rect: number[], stale: boolean}>} */
+    this.tiles = new Map();
+    this.pending = false;
+    this.spare = [];
+  }
+
+  resize(width, height, dpr) {
+    this.dpr = dpr;
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round(height * dpr);
+    this.request();
+  }
+
+  /** The board's items in `box` changed: their tiles must be drawn again. */
+  invalidate(box) {
+    for (const t of this.tiles.values()) if (!t.stale && intersects(t.rect, box)) t.stale = true;
+    this.request();
+  }
+
+  /** A different board (or a different look): no tile is any good. */
+  invalidateAll() {
+    for (const t of this.tiles.values()) if (t.canvas && this.spare.length < 32) this.spare.push(t.canvas);
+    this.tiles.clear();
+    this.request();
+  }
+
+  request() {
+    if (this.pending) return;
+    this.pending = true;
+    requestAnimationFrame(() => { this.pending = false; this.draw(); });
+  }
+
+  #renderTile(level, i, j) {
+    const s = 2 ** level;
+    const size = TILE / s;
+    const rect = [i * size, j * size, (i + 1) * size, (j + 1) * size];
+    const { board, hidden } = this.editor;
+    const items = board.query(rect).filter((it) => !hidden.has(it.id));
+    let canvas = null;
+    if (items.length) {
+      canvas = this.spare.pop() ?? document.createElement('canvas');
+      canvas.width = canvas.height = TILE;
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, TILE, TILE);
+      ctx.setTransform(s, 0, 0, s, -i * TILE, -j * TILE);
+      prepare(ctx);
+      if (s >= DETAIL_SCALE) for (const it of items) drawStroke(ctx, it);
+      else for (const it of items) drawStroke(ctx, it, simpleOf(it, s));
+    }
+    const key = `${level}/${i}/${j}`;
+    const old = this.tiles.get(key);
+    if (old?.canvas && old.canvas !== canvas && this.spare.length < 32) this.spare.push(old.canvas);
+    this.tiles.delete(key);
+    const t = { canvas, rect, stale: false };
+    this.tiles.set(key, t);
+    return t;
+  }
+
+  #evict() {
+    // Map order is use order: the first are the least recently used
+    for (const [k, t] of this.tiles) {
+      if (this.tiles.size <= MAX_TILES) break;
+      if (t.canvas && this.spare.length < 32) this.spare.push(t.canvas);
+      this.tiles.delete(k);
+    }
+  }
+
+  #use(key) {
+    const t = this.tiles.get(key);
+    if (t) { this.tiles.delete(key); this.tiles.set(key, t); }
+    return t;
+  }
+
+  draw() {
+    const { ctx, dpr, editor } = this;
+    const { camera: c } = editor;
+    const W = this.canvas.width, H = this.canvas.height;
+    const scale = c.zoom * dpr; // device pixels per world unit
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, W, H);
+    this.#drawBackground(scale);
+
+    // the board, in tiles
+    const level = Math.ceil(Math.log2(scale) - 1e-9);
+    const s = 2 ** level;
+    const size = TILE / s;
+    const view = viewRect(c, W / dpr, H / dpr);
+    const i0 = Math.floor(view[0] / size), i1 = Math.floor(view[2] / size);
+    const j0 = Math.floor(view[1] / size), j1 = Math.floor(view[3] / size);
+    const start = performance.now();
+    let more = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const px = (wx) => Math.round((wx - c.x) * scale), py = (wy) => Math.round((wy - c.y) * scale);
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const key = `${level}/${i}/${j}`;
+        let t = this.#use(key);
+        if (!t || t.stale) {
+          if (performance.now() - start < BUDGET_MS) t = this.#renderTile(level, i, j);
+          else {
+            more = true;
+            if (!t) { this.#fallback(level, i, j, size, px, py); continue; }
+          }
+        }
+        if (t.canvas) {
+          const x0 = px(i * size), y0 = py(j * size);
+          ctx.drawImage(t.canvas, x0, y0, px((i + 1) * size) - x0, py((j + 1) * size) - y0);
+        }
+      }
+    }
+    this.#evict();
+
+    // on top: what is being done
+    ctx.setTransform(scale, 0, 0, scale, -c.x * scale, -c.y * scale);
+    prepare(ctx);
+    this.#drawLive(c.zoom);
+    if (more) this.request();
+  }
+
+  /** Stand in for a tile not drawn yet with a coarser one that is. */
+  #fallback(level, i, j, size, px, py) {
+    for (let up = 1; up <= 4; up++) {
+      const f = 2 ** up;
+      const pi = Math.floor(i / f), pj = Math.floor(j / f);
+      const t = this.tiles.get(`${level - up}/${pi}/${pj}`);
+      if (!t) continue;
+      if (!t.canvas) return; // empty there, so empty here
+      const sub = TILE / f;
+      const sx = (i - pi * f) * sub, sy = (j - pj * f) * sub;
+      const x0 = px(i * size), y0 = py(j * size);
+      this.ctx.drawImage(t.canvas, sx, sy, sub, sub, x0, y0, px((i + 1) * size) - x0, py((j + 1) * size) - y0);
+      return;
+    }
+  }
+
+  #drawBackground(scale) {
+    const kind = this.background;
+    if (kind === 'none') return;
+    const { ctx } = this;
+    const c = this.editor.camera;
+    const W = this.canvas.width, H = this.canvas.height;
+    let step = 24; // world units between dots or lines
+    while (step * scale < 14 * this.dpr) step *= 4;
+    const sp = step * scale;
+    const ox = -((c.x * scale) % sp + sp) % sp, oy = -((c.y * scale) % sp + sp) % sp;
+    if (kind === 'dots') {
+      ctx.fillStyle = '#c3c9d1';
+      const r = Math.max(1, 1.1 * this.dpr);
+      for (let y = oy; y < H + sp; y += sp) {
+        for (let x = ox; x < W + sp; x += sp) ctx.fillRect(Math.round(x - r / 2), Math.round(y - r / 2), r, r);
+      }
+      return;
+    }
+    ctx.fillStyle = kind === 'grid' ? '#dfe4ea' : '#cfdbe8';
+    const lw = Math.max(1, Math.round(this.dpr));
+    for (let y = oy; y < H + sp; y += sp) ctx.fillRect(0, Math.round(y), W, lw);
+    if (kind === 'grid') for (let x = ox; x < W + sp; x += sp) ctx.fillRect(Math.round(x), 0, lw, H);
+  }
+
+  #drawLive(zoom) {
+    const { ctx } = this;
+    const live = this.editor.live();
+    if (live.moving) {
+      ctx.save();
+      ctx.translate(live.moving.dx, live.moving.dy);
+      for (const it of live.moving.items) drawStroke(ctx, it);
+      ctx.restore();
+    }
+    if (live.stroke) {
+      const runs = strokeRuns(live.stroke.tool, live.stroke.size, live.stroke.pts).map(({ w, d }) => ({ w, p: new Path2D(d) }));
+      drawStroke(ctx, live.stroke, runs);
+    }
+    ctx.lineWidth = 1.25 / zoom;
+    if (live.lasso && live.lasso.length >= 4) {
+      const p = new Path2D();
+      p.moveTo(live.lasso[0], live.lasso[1]);
+      for (let k = 2; k < live.lasso.length; k += 2) p.lineTo(live.lasso[k], live.lasso[k + 1]);
+      p.closePath();
+      ctx.fillStyle = hexAlpha(this.accent, 0.06);
+      ctx.fill(p);
+      ctx.setLineDash([5 / zoom, 4 / zoom]);
+      ctx.strokeStyle = this.accent;
+      ctx.stroke(p);
+      ctx.setLineDash([]);
+    }
+    if (live.selection) {
+      const pad = 5 / zoom;
+      const [x0, y0, x1, y1] = live.selection;
+      ctx.fillStyle = hexAlpha(this.accent, 0.04);
+      ctx.fillRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+      ctx.setLineDash([6 / zoom, 4 / zoom]);
+      ctx.strokeStyle = this.accent;
+      ctx.strokeRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+      ctx.setLineDash([]);
+    }
+    if (live.eraser) {
+      const [x, y, r] = live.eraser;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.fill();
+      ctx.strokeStyle = '#6b7785';
+      ctx.stroke();
+    }
+  }
+}

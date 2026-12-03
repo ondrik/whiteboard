@@ -1,0 +1,241 @@
+/* whiteboard — the board fills the window; the controls float over it.
+ *
+ * Palette after meditor (and quedit): ink on paper, greys for depth, one accent for what is
+ * being acted on. The board itself is always paper-white (ink colours are chosen for it);
+ * the theme changes the controls only.
+ */
+
+:root {
+  color-scheme: light dark;
+  --plate: #ffffff;
+  --panel: #f4f6f8;
+  --ink: #0b1620;
+  --ink-soft: #46596a;
+  --ink-faint: #6a7b88;
+  --rule: #c3ced6;
+  --rule-soft: #dde4e9;
+  --accent: #a1155b;
+  --accent-soft: #fbdcea;
+  --bad: #b53328;
+  --shadow: 0 1px 2px rgba(11, 22, 32, 0.08), 0 4px 16px rgba(11, 22, 32, 0.1);
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --plate: #2b3a44;
+    --panel: #26333d;
+    --ink: #f2f8fb;
+    --ink-soft: #adbfca;
+    --ink-faint: #9cadb7;
+    --rule: #557084;
+    --rule-soft: #3d5361;
+    --accent: #ffa6ce;
+    --accent-soft: #5c2b3f;
+    --bad: #ff8a7a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.35);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plate: #2b3a44;
+  --panel: #26333d;
+  --ink: #f2f8fb;
+  --ink-soft: #adbfca;
+  --ink-faint: #9cadb7;
+  --rule: #557084;
+  --rule-soft: #3d5361;
+  --accent: #ffa6ce;
+  --accent-soft: #5c2b3f;
+  --bad: #ff8a7a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: #fcfbf8;
+  color: var(--ink);
+  font: 13px/1.45 var(--sans);
+  overscroll-behavior: none;
+}
+
+button, select, input { font: inherit; color: inherit; }
+button, select {
+  background: var(--plate);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 3px 9px;
+  min-height: 32px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+select { border-color: var(--rule-soft); }
+button:hover:not(:disabled) { background: var(--panel); }
+button:disabled { opacity: 0.35; cursor: default; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+button.icon { width: 34px; padding: 0; }
+button.icon svg {
+  width: 20px; height: 20px;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+a { color: var(--ink-soft); }
+
+/* ---- the board ------------------------------------------------------------ */
+
+.board {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+.board.tool-eraser { cursor: none; }
+.board.tool-lasso { cursor: default; }
+.board.tool-lasso.over-selection { cursor: move; }
+.board.tool-pan, .board.panning { cursor: grab; }
+.board.grabbing { cursor: grabbing; }
+
+/* ---- floating controls ------------------------------------------------------ */
+
+.float {
+  position: fixed;
+  z-index: 2;
+  background: var(--plate);
+  border: 1px solid var(--rule-soft);
+  border-radius: 11px;
+  box-shadow: var(--shadow);
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.topleft { top: 12px; left: 12px; }
+#boardName {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  padding: 4px 6px;
+  width: 15em;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+#boardName:hover { border-color: var(--rule-soft); }
+#boardName:focus { border-color: var(--rule); background: var(--panel); }
+
+.toolbar { top: 12px; left: 50%; transform: translateX(-50%); }
+.group { display: flex; align-items: center; gap: 2px; }
+.group + .group { border-left: 1px solid var(--rule-soft); padding-left: 5px; margin-left: 3px; }
+
+.swatches { display: flex; gap: 2px; }
+.swatch { width: 28px; padding: 0; }
+.swatch::before {
+  content: "";
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+.swatch[aria-pressed="true"] { background: transparent; }
+.swatch[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--plate), 0 0 0 4px var(--accent); }
+
+/* another colour: a rainbow ring; the colour input itself is invisible on top of it */
+.custom {
+  position: relative;
+  width: 28px; height: 32px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.custom:hover { background: var(--panel); }
+.custom::before {
+  content: "";
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  background: conic-gradient(#e03131, #f08c00, #fcc419, #37b24d, #1c7ed6, #7048e8, #e03131);
+  -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px);
+  mask: radial-gradient(circle, transparent 4px, #000 4.5px);
+}
+.custom.on::before { background: var(--c); box-shadow: 0 0 0 2px var(--plate), 0 0 0 4px var(--accent); -webkit-mask: none; mask: none; }
+.custom input {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.custom:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.size .dot { display: block; border-radius: 50%; background: currentColor; }
+
+.topright { top: 12px; right: 12px; gap: 6px; padding-left: 8px; }
+.topright .ghlink { padding: 0 2px; }
+
+.zoombar { bottom: 12px; right: 12px; }
+.zoombar select { min-height: 32px; margin-right: 4px; }
+.zoomlabel { min-width: 62px; font-variant-numeric: tabular-nums; }
+
+/* ---- boards panel ----------------------------------------------------------- */
+
+.panel {
+  top: 60px; left: 12px;
+  width: 340px;
+  max-height: calc(100vh - 80px);
+  flex-direction: column;
+  align-items: stretch;
+  padding: 10px;
+  gap: 8px;
+  overflow: auto;
+}
+.panel .row { display: flex; gap: 6px; }
+.panel .row button { border-color: var(--rule-soft); }
+.boardlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.boardlist li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 2px 8px;
+  border-radius: 7px;
+}
+.boardlist li:hover { background: var(--panel); }
+.boardlist li.current { background: var(--accent-soft); }
+.boardlist li.current a { color: var(--accent); font-weight: 600; }
+.boardlist a { color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.boardlist .when { color: var(--ink-faint); font-size: 11px; }
+.boardlist button.danger { opacity: 0.5; }
+.boardlist button.danger:hover { opacity: 1; color: var(--bad); }
+.note { margin: 0; color: var(--ink-faint); font-size: 12px; }
+
+.toast {
+  position: fixed;
+  z-index: 3;
+  bottom: 16px; left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--plate);
+  padding: 8px 14px;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  max-width: min(560px, 90vw);
+}
+
+/* narrow windows: the toolbar goes to the bottom, the rest stays out of its way */
+@media (max-width: 900px) {
+  .toolbar { top: auto; bottom: 60px; }
+  #boardName { width: 9em; }
+  .topright .ghlink { display: none; }
+}

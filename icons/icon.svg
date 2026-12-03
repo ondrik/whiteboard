@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>whiteboard</title>
+  <!-- the tile: ink, like meditor's -->
+  <rect width="512" height="512" rx="112" fill="#14202a"/>
+  <!-- a sheet of paper running off the edge: the board has no end -->
+  <rect x="72" y="88" width="440" height="336" rx="26" fill="#fcfbf8"/>
+  <g fill="#c3c9d1">
+    <circle cx="120" cy="136" r="7"/><circle cx="184" cy="136" r="7"/><circle cx="248" cy="136" r="7"/><circle cx="312" cy="136" r="7"/><circle cx="376" cy="136" r="7"/><circle cx="440" cy="136" r="7"/>
+    <circle cx="120" cy="376" r="7"/><circle cx="184" cy="376" r="7"/><circle cx="248" cy="376" r="7"/><circle cx="312" cy="376" r="7"/><circle cx="376" cy="376" r="7"/><circle cx="440" cy="376" r="7"/>
+  </g>
+  <!-- a highlight, and a stroke of ink across it -->
+  <path d="M136 300 L424 300" stroke="#ffd43b" stroke-width="44" stroke-linecap="round" opacity="0.8"/>
+  <path d="M128 296c40-90 70-120 92-96s-14 88 18 92 56-150 96-140 4 120 44 118 40-60 52-70"
+        fill="none" stroke="#a1155b" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
