@@ -30,7 +30,10 @@ no installation, no account; your boards stay in your browser.
   taken; text and pictures by their middle), then drag inside the dashed box to move them, or
   its corner handle to resize them. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
   copy, cut and paste (also into another board), `Ctrl+D` duplicates, `Ctrl+A` selects
-  everything. A colour picked while strokes or text are selected recolours them. Pasting text
+  everything. A colour picked while strokes or text are selected recolours them; the arrows
+  that replace the widths move the selection to the front or back, or one step forward or
+  backward (`Ctrl+Shift+]`, `Ctrl+]`, `Ctrl+[`, `Ctrl+Shift+[`). Things stack in the order
+  they were made, except that highlighter always goes under writing. Pasting text
   from elsewhere makes a text box of it.
 - **Move around**: scroll to pan (`Shift`+scroll sideways), `Ctrl`+scroll or pinch to zoom,
   or drag with the middle button, with `Space` held, or with the hand tool.

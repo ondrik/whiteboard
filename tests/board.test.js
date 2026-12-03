@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, plain, newId, changeBounds } from '../src/board.js';
+import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, plain, newId, changeBounds, drawOrder } from '../src/board.js';
 
 const stroke = (x, y, z = 0) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z });
 
@@ -131,4 +131,14 @@ test('scaling scales positions, widths, font sizes and picture sizes', () => {
   assert.deepEqual([t2.x, t2.y, t2.size, t2.w, t2.h], [5, 5, 10, 5, 13]);
   const i2 = transformItem(makeImage({ x: 0, y: 0, w: 100, h: 50, asset: 'a'.repeat(64) }), 3, 1, 1);
   assert.deepEqual(i2.bbox, [1, 1, 301, 151]);
+});
+
+test('drawing order: as stacked, but highlighter under ink and text — not under a picture below it', () => {
+  const pen = (z) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 1], z });
+  const hl = (z) => makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [0, 0, 1], z });
+  const txt = (z) => makeText({ x: 0, y: 0, text: 't', size: 20, color: '#000000', w: 5, h: 5, z });
+  const img = (z) => makeImage({ x: 0, y: 0, w: 5, h: 5, asset: 'a'.repeat(64), z });
+  const items = [pen(1), txt(2), hl(3), img(4), pen(5), hl(6), hl(7), img(8)];
+  assert.deepEqual(drawOrder(items).map((i) => i.z), [3, 1, 2, 4, 6, 7, 5, 8]);
+  assert.deepEqual(drawOrder([]), []);
 });

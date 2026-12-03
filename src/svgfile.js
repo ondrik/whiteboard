@@ -9,7 +9,7 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, makeImage, plain } from './board.js';
+import { makeStroke, makeText, makeImage, plain, drawOrder } from './board.js';
 import { parseRich, toXML } from './math.js';
 
 export const FORMAT = 'whiteboard';
@@ -34,7 +34,7 @@ const num = (v) => String(Math.round(v * 100) / 100);
 /** A text box as XHTML (inside <foreignObject>): its text, and its maths as MathML. */
 export function textXHTML(it) {
   const parts = parseRich(it.text).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
-  const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${it.color};white-space:pre;margin:0`;
+  const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${it.color};white-space:pre;margin:0;padding:1px`;
   return `<div xmlns="http://www.w3.org/1999/xhtml" style="${xml(style)}">${parts}</div>`;
 }
 
@@ -66,9 +66,7 @@ export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}, 
     out.push('</defs>');
   }
   out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${PAPER}"/>`);
-  // text last: on the board it is over everything else too (textlayer.js)
-  const ordered = [...items.filter((it) => it.kind !== 'text'), ...items.filter((it) => it.kind === 'text')];
-  for (const it of ordered) {
+  for (const it of drawOrder(items)) {
     if (it.kind === 'image') {
       if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)}) scale(${num(it.w)} ${num(it.h)})"/>`);
       continue;

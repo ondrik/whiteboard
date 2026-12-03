@@ -8,14 +8,19 @@
 //
 // Over the tiles go the paper's pattern (beneath, in fact: tiles are transparent) and what
 // the editor draws live: the stroke in progress, the lasso, the selection, the eraser, the
-// laser. Strokes and pictures are drawn here; text is not (textlayer.js puts it over the
-// canvas as HTML and MathML).
+// laser.
+//
+// Items are drawn in drawOrder (board.js): as stacked, highlighter under ink. Text boxes are
+// drawn as pictures too: each is an SVG whose <foreignObject> holds its HTML and MathML (the
+// same markup as in the exported file), which the browser draws as an image — once per zoom
+// level, kept.
 //
 // Browser only (canvas); the geometry it draws is tested in geometry.test.js.
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
-import { PAPER, HIGHLIGHT_OPACITY } from './svgfile.js';
+import { PAPER, HIGHLIGHT_OPACITY, textXHTML, MATH_FONT } from './svgfile.js';
+import { drawOrder } from './board.js';
 import { LASER_FADE_MS } from './editor.js';
 
 const TILE = 256;
@@ -42,6 +47,8 @@ function hexAlpha(hex, a) {
 // Below this many device pixels per world unit, strokes are drawn as plain polylines.
 const DETAIL_SCALE = 0.35;
 const simpleCache = new WeakMap();
+const textCache = new WeakMap();
+const TEXT_STYLE = `mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}math{font-family:${MATH_FONT}}math[display="block"]{margin:0.25em 0}`;
 /** The item as a plain polyline for drawing at `scale` (a power of two). */
 function simpleOf(item, scale) {
   let m = simpleCache.get(item);
@@ -129,10 +136,39 @@ export class Renderer {
     }
   }
 
-  /** Draw an item of the board: a stroke (detailed or plain) or a picture; text is not drawn here. */
-  drawItem(ctx, it, scale = Infinity) {
+  /**
+   * A text box as an image drawn for `scale` device pixels per world unit, or null while the
+   * browser draws it (its tiles are drawn again then).
+   */
+  textImage(it, scale) {
+    // a power of two, and no bigger than 4096 pixels a side
+    const s = 2 ** Math.ceil(Math.log2(Math.min(scale, 4096 / Math.max(it.w, it.h, 1))));
+    let m = textCache.get(it);
+    if (!m) textCache.set(it, (m = new Map()));
+    const hit = m.get(s);
+    if (hit) return hit.img;
+    const entry = { img: null };
+    m.set(s, entry);
+    const w = it.w + 2, h = it.h + 2;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
+      `<style>${TEXT_STYLE}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it)}</foreignObject></svg>`;
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    const img = new Image();
+    img.src = url;
+    img.decode()
+      .then(() => { entry.img = img; this.invalidate(it.bbox); })
+      .catch((err) => console.warn('text box not drawn:', err))
+      .finally(() => URL.revokeObjectURL(url));
+    return null;
+  }
+
+  /** Draw an item of the board at `scale` device pixels per world unit. */
+  drawItem(ctx, it, scale) {
     if (it.kind === 'image') this.drawImageItem(ctx, it);
-    else if (it.kind === 'stroke') drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale));
+    else if (it.kind === 'text') {
+      const img = this.textImage(it, scale);
+      if (img) ctx.drawImage(img, it.x, it.y, it.w + 2, it.h + 2);
+    } else drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale));
   }
 
   resize(width, height, dpr) {
@@ -166,7 +202,7 @@ export class Renderer {
     const size = TILE / s;
     const rect = [i * size, j * size, (i + 1) * size, (j + 1) * size];
     const { board, hidden } = this.editor;
-    const items = board.query(rect).filter((it) => it.kind !== 'text' && !hidden.has(it.id));
+    const items = drawOrder(board.query(rect).filter((it) => !hidden.has(it.id)));
     let canvas = null;
     if (items.length) {
       canvas = this.spare.pop() ?? document.createElement('canvas');
@@ -300,7 +336,7 @@ export class Renderer {
       ctx.save();
       const { f, tx, ty } = live.moving;
       ctx.transform(f, 0, 0, f, tx, ty);
-      for (const it of live.moving.items) this.drawItem(ctx, it);
+      for (const it of drawOrder(live.moving.items)) this.drawItem(ctx, it, this.editor.camera.zoom * this.dpr * f);
       ctx.restore();
     }
     if (live.stroke) {

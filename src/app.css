@@ -111,16 +111,22 @@ a { color: var(--ink-soft); }
 
 /* ---- text boxes -------------------------------------------------------------- */
 
-/* over the canvas, and transparent to the pointer: the canvas takes every click */
-.textlayer {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 1;
-}
-.textlayer .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* Text boxes are drawn on the canvas (render.js); this hidden layer only measures them, in
+   the same font and markup as svgfile.js's textXHTML. */
+.textlayer { position: fixed; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .wb-text, .texteditor {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  line-height: 1.3;
+  white-space: pre;
+}
+.wb-text.probe { position: absolute; left: 0; top: 0; width: max-content; }
+.wb-text math { font-family: "Latin Modern Math", "STIX Two Math", "Cambria Math", math; }
+.wb-text math[display="block"] { margin: 0.25em 0; }
+mtd.wb-left { text-align: left; }
+mtd.wb-right { text-align: right; }
+.wb-err { color: #c62f2f; }
+
+.texteditor {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   line-height: 1.3;
   white-space: pre;

@@ -4,7 +4,7 @@
 import { Board, makeItem, plain, newId, changeBounds } from './board.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer } from './render.js';
-import { TextLayer } from './textlayer.js';
+import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { toScreen, toWorld } from './camera.js';
 import { boardFromHash, hashFor, fileName } from './nav.js';
@@ -18,7 +18,7 @@ const UNTITLED = 'Untitled board';
 
 /** @type {Editor} */ let editor;
 /** @type {Renderer} */ let renderer;
-/** @type {TextLayer} */ let textLayer;
+/** @type {TextMeasure} */ let texts;
 /** @type {import('./store.js').BoardMeta | null} */ let meta = null;
 /** unsaved changes: id → the item now, or null when it is gone */
 const dirty = new Map();
@@ -113,7 +113,6 @@ async function openBoard(id) {
   unhook = board.onChange((change) => {
     const box = changeBounds(change);
     if (box) renderer.invalidate(box);
-    textLayer.sync();
     for (const it of change.removed) dirty.set(it.id, null);
     for (const it of change.added) dirty.set(it.id, it);
     scheduleSave();
@@ -122,7 +121,6 @@ async function openBoard(id) {
   finishEdit();
   editor.setBoard(board, m.camera ?? centred());
   renderer.invalidateAll();
-  textLayer.sync();
   localStorage.setItem(LAST, id);
   showMeta();
   if (!$('boardsPanel').hidden) await fillBoardList();
@@ -328,6 +326,22 @@ function updateToolbar() {
     }));
     return;
   }
+  if (editor.tool === 'lasso' && editor.selection.size) {
+    // something selected: its colours (to recolour it) and where it is in the stack
+    const icon = (d) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      for (const path of d) { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', path); svg.append(p); }
+      return svg;
+    };
+    $('sizes').replaceChildren(
+      button('icon', 'to the back (Ctrl+Shift+[)', false, () => editor.restack('back'), icon(['M12 4v12', 'M7 11l5 5 5-5', 'M5 20h14'])),
+      button('icon', 'backward (Ctrl+[)', false, () => editor.restack('backward'), icon(['M12 5v12', 'M7 12l5 5 5-5'])),
+      button('icon', 'forward (Ctrl+])', false, () => editor.restack('forward'), icon(['M12 19V7', 'M7 12l5-5 5 5'])),
+      button('icon', 'to the front (Ctrl+Shift+])', false, () => editor.restack('front'), icon(['M12 20V8', 'M7 13l5-5 5 5', 'M5 4h14'])),
+    );
+  }
   if (editor.tool === 'laser' || editor.tool === 'pan') {
     custom.hidden = true;
     $('swatches').replaceChildren();
@@ -348,6 +362,7 @@ function updateToolbar() {
   // a colour of none of the swatches: the rainbow ring shows it is chosen
   custom.classList.toggle('on', !recolour && !colors.includes(style.color));
   custom.style.setProperty('--c', style.color);
+  if (recolour) return;
   $('sizes').replaceChildren(...SIZES[t].map((s, k) => {
     const name = ['small', 'medium', 'large'][k];
     let mark;
@@ -409,7 +424,7 @@ function startEdit({ item = null, x, y }) {
   ta.placeholder = 'text, $maths$ or $$maths$$';
   ta.setAttribute('aria-label', 'text: maths between $…$ (inline) or $$…$$ (displayed)');
   editing = { item, x: item?.x ?? x, y: item?.y ?? y, size: item?.size ?? style.size, color: item?.color ?? style.color, el: ta };
-  if (item) { textLayer.editing = item.id; textLayer.sync(); }
+  if (item) editor.setEditing(item.id);
   placeEditor();
   document.body.append(ta);
   ta.addEventListener('blur', () => finishEdit());
@@ -424,11 +439,10 @@ function finishEdit() {
   const e = editing;
   editing = null;
   e.el.remove();
-  textLayer.editing = null;
+  editor.setEditing(null);
   const text = e.el.value.replace(/\s+$/, '');
-  const { w, h } = text ? textLayer.measure(text, e.size) : { w: 0, h: 0 };
+  const { w, h } = text ? texts.measure(text, e.size) : { w: 0, h: 0 };
   editor.commitText(e.item, { x: e.x, y: e.y, text, size: e.size, color: e.color, w, h });
-  textLayer.sync();
 }
 
 // ---- pictures -----------------------------------------------------------------
@@ -495,7 +509,7 @@ function onPaste(e) {
     // text from elsewhere: a text box with it, under the pointer
     const [x, y] = at ?? toWorld(editor.camera, innerWidth / 2, innerHeight / 2);
     const size = editor.styles.text.size;
-    const { w, h } = textLayer.measure(text, size);
+    const { w, h } = texts.measure(text, size);
     const item = editor.commitText(null, { x, y, text, size, color: editor.styles.text.color, w, h });
     if (item) { editor.setTool('lasso'); editor.setSelection([item.id]); }
     return;
@@ -594,6 +608,8 @@ function onKeyDown(e) {
     else if (k === 'a') act(() => editor.selectAll());
     // Ctrl+C, X, V: the copy, cut and paste events (they see the system clipboard)
     else if (k === 'd') act(() => editor.duplicate());
+    else if (e.code === 'BracketRight') act(() => editor.restack(e.shiftKey ? 'front' : 'forward'));
+    else if (e.code === 'BracketLeft') act(() => editor.restack(e.shiftKey ? 'back' : 'backward'));
     else if (k === 's') act(exportSVG);
     else if (k === '=' || k === '+') act(() => editor.zoomBy(1.25));
     else if (k === '-') act(() => editor.zoomBy(0.8));
@@ -629,12 +645,12 @@ export function start() {
   editor = new Editor();
   renderer = new Renderer(canvas, editor);
   renderer.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || renderer.accent;
-  textLayer = new TextLayer($('textLayer'), editor);
+  texts = new TextMeasure($('textLayer'));
   renderer.loadAsset = (id) => store.getAsset(id);
   editor.on((kind, data) => {
-    if (kind === 'view') { renderer.request(); textLayer.sync(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); }
-    else if (kind === 'live' || kind === 'selection') { renderer.request(); if (editor.gesture?.kind === 'move' || editor.gesture?.kind === 'scale') textLayer.sync(); }
-    else if (kind === 'hidden') { renderer.invalidate(data); textLayer.sync(); }
+    if (kind === 'view') { renderer.request(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); }
+    else if (kind === 'live' || kind === 'selection') renderer.request();
+    else if (kind === 'hidden') renderer.invalidate(data);
     else if (kind === 'history') updateHistory();
     else if (kind === 'edit') startEdit(data);
     if (kind === 'tool' || kind === 'style' || kind === 'selection') updateToolbar();

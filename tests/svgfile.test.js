@@ -71,7 +71,7 @@ test('text and pictures survive the round trip; pictures are in the file once', 
   assert.equal((svg.match(/<use href="#asset-/g) || []).length, 2);
   assert.match(svg, /<foreignObject[^>]*><div xmlns="http:\/\/www.w3.org\/1999\/xhtml"[^>]*>Euler: <math xmlns="http:\/\/www.w3.org\/1998\/Math\/MathML">/);
   assert.ok(svg.includes('&lt;b&gt;') && !svg.includes('<b>'), 'text is escaped');
-  assert.ok(svg.lastIndexOf('<use ') < svg.indexOf('<foreignObject'), 'text over pictures, as on the board');
+  assert.ok(svg.indexOf('<foreignObject') < svg.indexOf('<use '), 'stacked as on the board: the text is below the pictures added after it');
   const back = fromSVG(svg);
   assert.equal(back.items.length, 3);
   assert.equal(back.items[0].text, its[0].text);

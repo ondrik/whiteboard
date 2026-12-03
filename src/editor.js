@@ -80,6 +80,7 @@ export class Editor {
     this.gesture = null;
     this.selection = new Set();
     this.hidden = new Set();
+    this.editingId = null;
     this.lasers = [];
     this.unlisten = board.onChange(() => {
       // what undo took away cannot stay selected
@@ -220,7 +221,7 @@ export class Editor {
     } else if (g.kind === 'move' || g.kind === 'scale') {
       const [f, tx, ty] = this.#transformOf(g);
       const items = this.#selected();
-      this.#setHidden(new Set());
+      this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
       if (f !== 1 || tx || ty) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty)));
       this.emit('selection');
     } else if (g.kind === 'laser') {
@@ -447,6 +448,50 @@ export class Editor {
     this.board.commit([], copies);
     this.setTool('lasso');
     this.setSelection(copies.map((c) => c.id));
+  }
+
+  /**
+   * Restack the selection: 'front' and 'back' to the very top or bottom, 'forward' and
+   * 'backward' past the next item it overlaps. Order within the selection is kept.
+   */
+  restack(where) {
+    const sel = this.#selected();
+    if (!sel.length) return;
+    const all = this.board.all();
+    const others = all.filter((it) => !this.selection.has(it.id));
+    const box = this.selectionBox();
+    let zs;
+    if (where === 'front') zs = sel.map(() => this.board.nextZ());
+    else if (where === 'back') {
+      const low = (all[0]?.z ?? 0) - sel.length - 1;
+      zs = sel.map((_, k) => low + k);
+    } else {
+      const lo = sel[0].z, hi = sel[sel.length - 1].z;
+      const overlapping = others.filter((it) => intersects(it.bbox, box));
+      if (where === 'forward') {
+        const next = overlapping.find((it) => it.z > hi);
+        if (!next) return;
+        const after = others.find((it) => it.z > next.z);
+        const top = after ? after.z : next.z + sel.length + 1;
+        zs = sel.map((_, k) => next.z + ((top - next.z) * (k + 1)) / (sel.length + 1));
+      } else {
+        const prev = overlapping.filter((it) => it.z < lo).pop();
+        if (!prev) return;
+        const before = others.filter((it) => it.z < prev.z).pop();
+        const bottom = before ? before.z : prev.z - sel.length - 1;
+        zs = sel.map((_, k) => bottom + ((prev.z - bottom) * (k + 1)) / (sel.length + 1));
+      }
+    }
+    this.board.commit(sel, sel.map((it, k) => makeItem({ ...it, z: zs[k] })));
+  }
+
+  /** The text box being edited is not drawn (a text field stands in its place). */
+  setEditing(id) {
+    const set = new Set(this.hidden);
+    if (this.editingId) set.delete(this.editingId);
+    this.editingId = id;
+    if (id) set.add(id);
+    this.#setHidden(set);
   }
 
   /** Give the selected strokes and text `color`. */
