@@ -3,9 +3,10 @@
 
 import { Board, makeItem, plain, newId, changeBounds } from './board.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
-import { Renderer } from './render.js';
+import { Renderer, rasterize } from './render.js';
 import { TextMeasure } from './textlayer.js';
-import { toSVG, fromSVG, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
+import { toSVG, fromSVG, boardBox, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
+import { imagePDF, rgbOf, pageSize } from './pdf.js';
 import { toScreen, toWorld } from './camera.js';
 import { boardFromHash, parseHash, hashFor, shareHash, fileName } from './nav.js';
 import { Replica, cmp } from './sync.js';
@@ -560,18 +561,54 @@ async function boardSVG(items) {
   return toSVG(items, { name: meta.name, background: renderer.background }, assets);
 }
 
-async function exportSVG() {
-  if (!meta) return;
-  finishEdit();
-  const svg = await boardSVG(editor.board.all());
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = fileName(meta.name);
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const MAX_PIXELS = 36e6; // a .png or .pdf of a big board is drawn smaller than this
+const MAX_CANVAS = 16384; // the widest canvas browsers take
+
+/** Save the board as a file: 'svg', 'png' or 'pdf'. */
+async function exportAs(kind) {
+  if (!meta) return;
+  finishEdit();
+  toggleExport(false);
+  const items = editor.board.all();
+  const svg = await boardSVG(items);
+  if (kind === 'svg') { download(new Blob([svg], { type: 'image/svg+xml' }), fileName(meta.name)); return; }
+  const [, , w, h] = boardBox(items);
+  const scale = Math.min(kind === 'pdf' ? 3 : 2, Math.sqrt(MAX_PIXELS / (w * h)), MAX_CANVAS / w, MAX_CANVAS / h);
+  const W = Math.max(1, Math.round(w * scale)), H = Math.max(1, Math.round(h * scale));
+  try {
+    const canvas = await rasterize(svg, W, H);
+    if (kind === 'png') {
+      const blob = await new Promise((resolve, reject) => { try { canvas.toBlob(resolve, 'image/png'); } catch (e) { reject(e); } });
+      if (!blob) throw new Error('the picture could not be made');
+      download(blob, fileName(meta.name, 'png'));
+    } else {
+      const rgba = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+      const rgb = rgbOf(rgba, [0xfc, 0xfb, 0xf8]);
+      const pdf = await imagePDF({ width: W, height: H, rgb, page: pageSize(w, h), title: meta.name });
+      download(new Blob([pdf], { type: 'application/pdf' }), fileName(meta.name, 'pdf'));
+    }
+  } catch (err) {
+    // Safari will not let a page read a picture with text boxes in it
+    toast(err?.name === 'SecurityError'
+      ? `This browser does not let the page make a .${kind} of text boxes. Save it as .svg and open that in another browser.`
+      : `The .${kind} could not be made: ${err?.message ?? err}`, 8000);
+  }
+}
+
+function toggleExport(show = $('exportPanel').hidden) {
+  $('exportPanel').hidden = !show;
+  $('exportBtn').setAttribute('aria-expanded', String(show));
 }
 
 /**
@@ -1318,6 +1355,7 @@ function wireCanvas(canvas) {
     e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
     toggleBoards(false);
     toggleShare(false);
+    toggleExport(false);
     toggleColor(false);
     toggleGitHub(false);
     document.activeElement?.blur?.();
@@ -1403,7 +1441,7 @@ function onKeyDown(e) {
     else if (k === 'd') act(() => editor.duplicate());
     else if (e.code === 'BracketRight') act(() => editor.restack(e.shiftKey ? 'front' : 'forward'));
     else if (e.code === 'BracketLeft') act(() => editor.restack(e.shiftKey ? 'back' : 'backward'));
-    else if (k === 's') act(exportSVG);
+    else if (k === 's') act(() => exportAs('svg'));
     else if (k === '=' || k === '+') act(() => editor.zoomBy(1.25));
     else if (k === '-') act(() => editor.zoomBy(0.8));
     else if (k === '0') act(() => editor.zoomTo(1));
@@ -1417,7 +1455,7 @@ function onKeyDown(e) {
   }
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
-  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleColor(false); toggleGitHub(false); return act(() => editor.clearSelection()); }
+  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleExport(false); toggleColor(false); toggleGitHub(false); return act(() => editor.clearSelection()); }
   const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', k: 'laser' };
   if (tools[k] && !e.shiftKey && !(readOnly() && !['pan', 'laser'].includes(tools[k]))) act(() => editor.setTool(tools[k]));
 }
@@ -1474,7 +1512,10 @@ export function start() {
   });
   $('boardName').addEventListener('change', rename);
   $('boardName').addEventListener('blur', rename);
-  $('exportBtn').addEventListener('click', exportSVG);
+  $('exportBtn').addEventListener('click', () => { toggleShare(false); toggleGitHub(false); toggleExport(); });
+  $('saveSVG').addEventListener('click', () => exportAs('svg'));
+  $('savePNG').addEventListener('click', () => exportAs('png'));
+  $('savePDF').addEventListener('click', () => exportAs('pdf'));
   $('theme').addEventListener('click', toggleTheme);
   $('zoomIn').addEventListener('click', () => editor.zoomBy(1.25));
   $('zoomOut').addEventListener('click', () => editor.zoomBy(0.8));
@@ -1486,8 +1527,8 @@ export function start() {
     if (meta) { meta.background = e.target.value; store.putBoard({ ...meta }).catch(saveFailed); }
   });
 
-  $('shareBtn').addEventListener('click', () => { toggleGitHub(false); toggleShare(); });
-  $('ghBtn').addEventListener('click', () => { toggleShare(false); toggleGitHub(); });
+  $('shareBtn').addEventListener('click', () => { toggleExport(false); toggleGitHub(false); toggleShare(); });
+  $('ghBtn').addEventListener('click', () => { toggleShare(false); toggleExport(false); toggleGitHub(); });
   $('ghSignIn').addEventListener('click', signInWithGitHub);
   $('ghTokenUse').addEventListener('click', signInWithToken);
   $('ghToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); signInWithToken(); } });

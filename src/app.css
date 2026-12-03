@@ -332,6 +332,9 @@ button.linkish { display: inline; min-height: 0; height: auto; padding: 0; borde
 .sharebtn[data-status="synced"] .sharedot { background: #2f9e44; opacity: 1; }
 .sharebtn[data-status="ahead"] .sharedot { background: #e8a317; opacity: 1; }
 .sharebtn[data-status="error"] .sharedot { background: var(--bad); opacity: 1; }
+.exportpanel { left: auto; right: 12px; width: 300px; gap: 2px; }
+.exportpanel .choice { display: grid; justify-items: start; gap: 1px; padding: 6px 8px; text-align: left; height: auto; }
+.exportpanel .choice span { color: var(--ink-faint); font-size: 12px; }
 #shareOff, #shareOn { display: flex; flex-direction: column; gap: 8px; }
 .sharepanel input[type="text"], .sharepanel input[type="password"], .dialog input { min-height: 30px; padding: 0 8px; }
 .sharepanel .check { display: flex; gap: 6px; align-items: center; }

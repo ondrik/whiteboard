@@ -57,8 +57,8 @@ export function shareHash(id, share, edit) {
   return `#${q}`;
 }
 
-/** A file name for a board: its name, without what file systems refuse, and .svg. */
-export function fileName(name) {
+/** A file name for a board: its name, without what file systems refuse, and .svg (or `ext`). */
+export function fileName(name, ext = 'svg') {
   const base = String(name)
     .normalize('NFC')
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, ' ')
@@ -67,5 +67,5 @@ export function fileName(name) {
     .replace(/^\.+/, '')
     .slice(0, 120)
     .trim();
-  return `${base || 'whiteboard'}.svg`;
+  return `${base || 'whiteboard'}.${ext}`;
 }

@@ -57,3 +57,10 @@ test('only ui.js, render.js and textlayer.js touch the DOM; only store.js the st
     if (f !== 'store.js') assert.doesNotMatch(src, /\bindexedDB\b/, f);
   }
 });
+
+test('every module parses (the browser-only ones are not imported by any test)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  for (const f of readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js'))) {
+    execFileSync(process.execPath, ['--check', new URL(`src/${f}`, root).pathname], { stdio: 'pipe' });
+  }
+});

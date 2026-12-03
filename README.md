@@ -52,9 +52,10 @@ no installation, no account; your boards stay in your browser.
   ([`worker/relay.js`](worker/relay.js), a Cloudflare Worker) cannot read it and keeps
   nothing — a board is only where its people's browsers are.
 - **Boards** (☰): every board is kept in this browser and saved as you draw; rename one by
-  clicking its name. *save .svg* (`Ctrl+S`) downloads the board as an SVG picture — it shows
-  in any browser and on GitHub — with the board itself (pictures included) kept inside it, so
-  that *open file…* can read it back.
+  clicking its name. *save* → *.svg* (`Ctrl+S`) downloads the board as an SVG picture — it
+  shows in any browser and on GitHub — with the board itself (pictures included) kept inside
+  it, so that *open file…* can read it back. *.png* is a picture of it at twice its size,
+  *.pdf* one page the size of the board.
 - **GitHub**: sign in (with GitHub, or with a personal access token that may read and write
   *Contents*) and *save to GitHub* puts the board in a repository as that same .svg file.
   The dot on the button turns amber when the board has changed since its last commit;

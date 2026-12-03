@@ -38,6 +38,14 @@ export function textXHTML(it) {
   return `<div xmlns="http://www.w3.org/1999/xhtml" style="${xml(style)}">${parts}</div>`;
 }
 
+/** The part of the board a file shows: around all its items, with a margin. @returns {[x, y, w, h]} */
+export function boardBox(items) {
+  let b = null;
+  for (const it of items) b = union(b, it.bbox);
+  b = b ? inflate(b, 32).map((v) => Math.round(v)) : [0, 0, 800, 600];
+  return [b[0], b[1], b[2] - b[0], b[3] - b[1]];
+}
+
 /**
  * The board as an SVG document.
  * @param {import('./board.js').Item[]} items  bottom to top
@@ -45,10 +53,7 @@ export function textXHTML(it) {
  * @param {Map<string, string>} assets  asset id → data: URL, for the pictures among the items
  */
 export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}, assets = new Map()) {
-  let b = null;
-  for (const it of items) b = union(b, it.bbox);
-  b = b ? inflate(b, 32).map((v) => Math.round(v)) : [0, 0, 800, 600];
-  const [x, y, w, h] = [b[0], b[1], b[2] - b[0], b[3] - b[1]];
+  const [x, y, w, h] = boardBox(items);
   const data = JSON.stringify({ format: FORMAT, version: VERSION, name, background, items: items.map(plain) })
     // < and > can only be inside strings, where \u003c and \u003e mean the same: so the data
     // holds no markup, and no "]]>" that would end the CDATA block

@@ -64,6 +64,9 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - The board itself is always paper-coloured; the theme changes only the controls.
+- .png and .pdf are the .svg drawn on a canvas (`rasterize` in render.js) from a `data:` URL:
+  from a `blob:` URL, Chrome leaves a canvas holding text boxes (<foreignObject>) unreadable.
+  `pdf.js` writes a one-page PDF of those pixels by hand (FlateDecode).
 
 ## Sharing
 
@@ -118,4 +121,4 @@ merge a pull request. Merging deploys the site.
    works behind any NAT; the relay sees only ciphertext); "anyone with the
    link can edit" by default, with optional password (encrypted sync) and read-only links
    (signed changes).
-Later: shapes, PDF/PNG export, touch and Apple Pencil, removing pictures no board uses.
+Later: shapes, a vector PDF, touch and Apple Pencil, removing pictures no board uses.
