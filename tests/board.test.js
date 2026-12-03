@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, plain, newId, changeBounds, drawOrder } from '../src/board.js';
+import { Board, makeStroke, makeText, textRoom, makeImage, makeItem, transformItem, translate, plain, newId, changeBounds, drawOrder } from '../src/board.js';
 
 const stroke = (x, y, z = 0) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z });
 
@@ -110,7 +110,9 @@ test('history is capped', () => {
 
 test('text and pictures: boxes from their corner and size', () => {
   const t = makeText({ x: 10, y: 20, text: 'hi $x$', size: 24, color: '#000000', w: 50, h: 30 });
-  assert.deepEqual(t.bbox, [10, 20, 60, 50]);
+  // with room to spare (textRoom): maths can be drawn wider than it was measured
+  assert.deepEqual(t.bbox, [10, 20, 10 + 50 + 2 + 12 + 13, 20 + 30 + 2 + 8]);
+  assert.deepEqual(t.bbox, [t.x, t.y, t.x + textRoom(t)[0], t.y + textRoom(t)[1]]);
   const i = makeImage({ x: -5, y: 0, w: 100, h: 50, asset: 'a'.repeat(64) });
   assert.deepEqual(i.bbox, [-5, 0, 95, 50]);
   for (const it of [t, i, makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 1] })]) {
