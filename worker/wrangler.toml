@@ -11,7 +11,7 @@ workers_dev = true
 
 [vars]
 # Pages allowed to connect, comma-separated.
-ALLOWED_ORIGINS = "https://ondrik.github.io,http://localhost:8000,http://127.0.0.1:8000"
+ALLOWED_ORIGINS = "https://whiteboard-app.github.io,http://localhost:8000,http://127.0.0.1:8000"
 
 [[durable_objects.bindings]]
 name = "ROOMS"

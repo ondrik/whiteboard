@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { handle, Room, MAX_PEERS, MAX_MESSAGE } from '../worker/relay.js';
 
 const env = (room) => ({
-  ALLOWED_ORIGINS: 'https://ondrik.github.io, http://localhost:8000',
+  ALLOWED_ORIGINS: 'https://whiteboard-app.github.io, http://localhost:8000',
   ROOMS: { idFromName: (n) => n, get: (id) => ({ fetch: async () => new Response(`room ${id}`) }) },
   ...room,
 });
-const req = (path, headers = {}) => new Request(`https://relay.example${path}`, { headers: { Origin: 'https://ondrik.github.io', Upgrade: 'websocket', ...headers } });
+const req = (path, headers = {}) => new Request(`https://relay.example${path}`, { headers: { Origin: 'https://whiteboard-app.github.io', Upgrade: 'websocket', ...headers } });
 
 test('connections go to their board\'s room', async () => {
   const r = await handle(req('/room/abc123'), env());
@@ -55,6 +55,6 @@ test('a full room takes no one else', async () => {
 test('the pages allowed are the site and local development, in wrangler.toml', async () => {
   const { readFileSync } = await import('node:fs');
   const toml = readFileSync(new URL('../worker/wrangler.toml', import.meta.url), 'utf8');
-  assert.match(toml, /ALLOWED_ORIGINS = "https:\/\/ondrik\.github\.io,http:\/\/localhost:8000/);
+  assert.match(toml, /ALLOWED_ORIGINS = "https:\/\/whiteboard-app\.github\.io,http:\/\/localhost:8000/);
   assert.match(toml, /new_sqlite_classes = \["Room"\]/);
 });
