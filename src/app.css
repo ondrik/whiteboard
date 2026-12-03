@@ -59,6 +59,10 @@
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
   background: #fcfbf8;
+  transition: background-color 0.2s;
+}
+body.blackboard { background: #1e2b27; }
+body {
   color: var(--ink);
   font: 13px/1.45 var(--sans);
   overscroll-behavior: none;

@@ -63,7 +63,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `Editor.restack` moves the selection to the front / back or one step past what it overlaps.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
-- The board itself is always paper-coloured; the theme changes only the controls.
+- A board is white (paper) or black (a blackboard: `meta.surface`, surface.js); the theme
+  changes only the controls. Items keep the colours they were drawn in: `inkOn` shows a
+  colour that would not read on the surface with its lightness turned over (black ink as
+  white chalk, and back), on the board, in the toolbar's swatches and in files alike.
 - .png and .pdf are the .svg drawn on a canvas (`rasterize` in render.js) from a `data:` URL:
   from a `blob:` URL, Chrome leaves a canvas holding text boxes (<foreignObject>) unreadable.
   `pdf.js` writes a one-page PDF of those pixels by hand (FlateDecode).

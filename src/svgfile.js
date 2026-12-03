@@ -11,11 +11,12 @@
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
 import { makeStroke, makeText, makeImage, makeItem, plain, drawOrder } from './board.js';
 import { parseRich, toXML } from './math.js';
+import { SURFACES, lookOf, inkOn } from './surface.js';
 
 export const FORMAT = 'whiteboard';
 export const VERSION = 2;
 export const BACKGROUNDS = ['none', 'dots', 'grid', 'lines'];
-export const PAPER = '#fcfbf8';
+export const PAPER = lookOf('paper').fill;
 export const HIGHLIGHT_OPACITY = 0.5;
 export const TEXT_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 export const MATH_FONT = '"Latin Modern Math", "STIX Two Math", "Cambria Math", math';
@@ -32,9 +33,10 @@ const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const num = (v) => String(Math.round(v * 100) / 100);
 
 /** A text box as XHTML (inside <foreignObject>): its text, and its maths as MathML. */
-export function textXHTML(it) {
+/** A text box as XHTML; `color`: as it is shown (surface.js's inkOn), its own by default. */
+export function textXHTML(it, color = it.color) {
   const parts = parseRich(it.text).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
-  const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${it.color};white-space:pre;margin:0;padding:1px`;
+  const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${color};white-space:pre;margin:0;padding:1px`;
   return `<div xmlns="http://www.w3.org/1999/xhtml" style="${xml(style)}">${parts}</div>`;
 }
 
@@ -49,12 +51,14 @@ export function boardBox(items) {
 /**
  * The board as an SVG document.
  * @param {import('./board.js').Item[]} items  bottom to top
- * @param {{name?: string, background?: string}} meta
+ * @param {{name?: string, background?: string, surface?: string}} meta  `surface`: paper or
+ *   blackboard (surface.js), which the board and its ink are drawn for
  * @param {Map<string, string>} assets  asset id → data: URL, for the pictures among the items
  */
-export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}, assets = new Map()) {
+export function toSVG(items, { name = 'whiteboard', background = 'none', surface = 'paper' } = {}, assets = new Map()) {
+  const look = lookOf(surface);
   const [x, y, w, h] = boardBox(items);
-  const data = JSON.stringify({ format: FORMAT, version: VERSION, name, background, items: items.map(plain) })
+  const data = JSON.stringify({ format: FORMAT, version: VERSION, name, background, ...(surface !== 'paper' && { surface }), items: items.map(plain) })
     // < and > can only be inside strings, where \u003c and \u003e mean the same: so the data
     // holds no markup, and no "]]>" that would end the CDATA block
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
@@ -70,19 +74,19 @@ export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}, 
     for (const a of used) out.push(`<image id="asset-${a}" width="1" height="1" preserveAspectRatio="none" href="${xml(assets.get(a))}"/>`);
     out.push('</defs>');
   }
-  out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${PAPER}"/>`);
+  out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${look.fill}"/>`);
   for (const it of drawOrder(items)) {
     if (it.kind === 'image') {
       if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)}) scale(${num(it.w)} ${num(it.h)})"/>`);
       continue;
     }
     if (it.kind === 'text') {
-      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w + 2)}" height="${num(it.h + 2)}">${textXHTML(it)}</foreignObject>`);
+      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w + 2)}" height="${num(it.h + 2)}">${textXHTML(it, inkOn(it.color, surface))}</foreignObject>`);
       continue;
     }
     const hl = it.tool === 'highlighter';
-    const attrs = `fill="none" stroke="${xml(it.color)}" stroke-linecap="round" stroke-linejoin="round"` +
-      (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:multiply"` : '');
+    const attrs = `fill="none" stroke="${xml(hl ? it.color : inkOn(it.color, surface))}" stroke-linecap="round" stroke-linejoin="round"` +
+      (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:${look.blend}"` : '');
     const runs = strokeRuns(it.tool, it.size, it.pts);
     if (runs.length === 1) out.push(`<path ${attrs} stroke-width="${runs[0].w}" d="${runs[0].d}"/>`);
     else out.push(`<g ${attrs}>${runs.map((r) => `<path stroke-width="${r.w}" d="${r.d}"/>`).join('')}</g>`);
@@ -140,7 +144,7 @@ const KEPT_ID = /^[a-z0-9]{1,40}$/;
  * does not clash with itself; with `keep`, they keep their ids and places (`z`) where those
  * are sound and unique (a board on GitHub: merge.js matches items by id). Pictures whose
  * data is missing are left out.
- * @returns {{name: string, background: string, items: import('./board.js').Item[], assets: Map<string, {type: string, base64: string}>, skipped: number}}
+ * @returns {{name: string, background: string, surface: string, items: import('./board.js').Item[], assets: Map<string, {type: string, base64: string}>, skipped: number}}
  */
 export function fromSVG(text, { keep = false } = {}) {
   const m = /<metadata\b[^>]*\bid="whiteboard"[^>]*>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/metadata>/.exec(text);
@@ -166,6 +170,7 @@ export function fromSVG(text, { keep = false } = {}) {
   }
   const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 200) : 'Imported board';
   const background = BACKGROUNDS.includes(data.background) ? data.background : 'none';
+  const surface = SURFACES.includes(data.surface) ? data.surface : 'paper';
   const usedAssets = new Map([...assets].filter(([id]) => items.some((it) => it.kind === 'image' && it.asset === id)));
-  return { name, background, items, assets: usedAssets, skipped: (Array.isArray(data.items) ? data.items.length : 0) - items.length };
+  return { name, background, surface, items, assets: usedAssets, skipped: (Array.isArray(data.items) ? data.items.length : 0) - items.length };
 }

@@ -20,6 +20,7 @@ import * as store from './store.js';
 import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './auth.js';
 import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
 import { merge3, fingerprint } from './merge.js';
+import { SURFACES, lookOf, inkOn } from './surface.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -122,9 +123,40 @@ async function flush() {
 
 const centred = () => ({ x: -innerWidth / 2, y: -innerHeight / 2, zoom: 1 });
 
-function newMeta(id, name = UNTITLED) {
+function newMeta(id, name = UNTITLED, surface = 'paper') {
   const now = Date.now();
-  return { id, name, created: now, updated: now, background: 'dots', camera: centred() };
+  return { id, name, created: now, updated: now, background: 'dots', surface, camera: centred() };
+}
+
+/** Start an empty board, white (paper) or black (blackboard). */
+async function newBoard(surface) {
+  const id = newId();
+  await store.putBoard(newMeta(id, UNTITLED, surface));
+  location.hash = hashFor(id);
+  toggleBoards(false);
+}
+
+const surfaceOf = () => (SURFACES.includes(meta?.surface) ? meta.surface : 'paper');
+/** A colour of ink as it shows on this board (surface.js). */
+const shown = (color) => inkOn(color, surfaceOf());
+
+/** Show the board white or black. */
+function applySurface() {
+  const s = surfaceOf();
+  renderer.surface = s;
+  document.body.classList.toggle('blackboard', s === 'blackboard');
+  $('surface').value = s;
+  renderer.invalidateAll();
+  if (editing) editing.el.style.color = shown(editing.color);
+  updateToolbar();
+}
+
+function setSurface(s) {
+  if (!meta || !SURFACES.includes(s) || s === surfaceOf()) return;
+  meta.surface = s;
+  applySurface();
+  store.putBoard({ ...meta }).catch(saveFailed);
+  if (meta.github) updateGitHub();
 }
 
 /** Open board `id`, making it if this browser has no such board. */
@@ -157,6 +189,7 @@ async function openBoard(id) {
   });
   renderer.background = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
   finishEdit();
+  applySurface();
   editor.setBoard(board, m.camera ?? centred());
   renderer.invalidateAll();
   localStorage.setItem(LAST, id);
@@ -558,7 +591,7 @@ async function boardSVG(items) {
     const blob = await store.getAsset(id);
     if (blob) assets.set(id, await dataURL(blob));
   }
-  return toSVG(items, { name: meta.name, background: renderer.background }, assets);
+  return toSVG(items, { name: meta.name, background: renderer.background, surface: surfaceOf() }, assets);
 }
 
 function download(blob, name) {
@@ -594,7 +627,8 @@ async function exportAs(kind) {
       download(blob, fileName(meta.name, 'png'));
     } else {
       const rgba = canvas.getContext('2d').getImageData(0, 0, W, H).data;
-      const rgb = rgbOf(rgba, [0xfc, 0xfb, 0xf8]);
+      const fill = parseInt(lookOf(surfaceOf()).fill.slice(1), 16);
+      const rgb = rgbOf(rgba, [fill >> 16, (fill >> 8) & 255, fill & 255]);
       const pdf = await imagePDF({ width: W, height: H, rgb, page: pageSize(w, h), title: meta.name });
       download(new Blob([pdf], { type: 'application/pdf' }), fileName(meta.name, 'pdf'));
     }
@@ -633,6 +667,7 @@ async function readBoardFile(text, keep = false) {
 async function addBoard(data, extra = {}) {
   const m = { ...newMeta(newId(), data.name), ...extra };
   m.background = data.background;
+  m.surface = data.surface;
   const b = data.items.reduce((acc, it) => acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox], null);
   if (b) m.camera = fit(b, innerWidth, innerHeight);
   await store.saveChange(m, [], data.items.map(plain));
@@ -743,7 +778,7 @@ function signOut() {
 
 /** Has the board changed since it last agreed with its file? */
 function changedSinceSync(g) {
-  if (meta.name !== g.name || renderer.background !== g.background) return true;
+  if (meta.name !== g.name || renderer.background !== g.background || surfaceOf() !== (g.surface ?? 'paper')) return true;
   const fp = fingerprint(editor.board.all());
   const base = g.base ?? {};
   const keys = Object.keys(fp);
@@ -828,7 +863,8 @@ async function mergeIn(g, remote) {
   // a new name or paper there, where they were not changed here
   if (data.name !== g.name && meta.name === g.name) { meta.name = data.name; meta.nameV = replica.tick(); showMeta(); session?.renamed(); }
   if (data.background !== g.background && renderer.background === g.background) { renderer.background = data.background; meta.background = data.background; renderer.request(); showMeta(); }
-  Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background });
+  if (data.surface !== (g.surface ?? 'paper') && surfaceOf() === (g.surface ?? 'paper')) { meta.surface = data.surface; applySurface(); }
+  Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background, surface: data.surface });
   return m;
 }
 
@@ -846,7 +882,7 @@ async function ghWrite(g, message) {
     const svg = await boardSVG(items);
     try {
       const r = await gh.putFile(g.owner, g.repo, g.path, { text: svg, message, branch: g.branch, sha: remote?.sha });
-      Object.assign(g, { sha: r.sha, base: fingerprint(items), name: meta.name, background: renderer.background, at: Date.now() });
+      Object.assign(g, { sha: r.sha, base: fingerprint(items), name: meta.name, background: renderer.background, surface: surfaceOf(), at: Date.now() });
       meta.github = g;
       await store.putBoard({ ...meta });
       toast(`Committed to ${g.owner}/${g.repo}.${note}`, note ? 8000 : 4000);
@@ -867,7 +903,7 @@ function ghSaveNew() {
     if (!/\.svg$/i.test(path)) path += '.svg';
     if (!isSafePath(path)) throw new Error(`“${path}” cannot be a file’s path.`);
     if (!isSafeRef(branch)) throw new Error(`“${branch}” cannot be a branch.`);
-    const g = { owner: repo.owner, repo: repo.name, branch, path, sha: null, base: null, name: meta.name, background: renderer.background };
+    const g = { owner: repo.owner, repo: repo.name, branch, path, sha: null, base: null, name: meta.name, background: renderer.background, surface: surfaceOf() };
     const there = await gh.getFile(g.owner, g.repo, g.path, g.branch);
     if (there && !confirm(`${path} is already in ${repo.full}. Put this board together with the one there?`)) return;
     await ghWrite(g, `Add ${meta.name}`);
@@ -960,7 +996,7 @@ function openFromGitHub(repo, path) {
     if (!remote) throw new Error(`${path} is not there any more.`);
     let data;
     try { data = await readBoardFile(remote.text, true); } catch (e) { throw new Error(`${path} is not a board: ${e.message}`); }
-    Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background, at: Date.now() });
+    Object.assign(g, { sha: remote.sha, base: fingerprint(data.items), name: data.name, background: data.background, surface: data.surface, at: Date.now() });
     toggleGitHub(false);
     await addBoard(data, { github: g });
   });
@@ -990,7 +1026,7 @@ function pickColor(color) {
   const t = styleTool();
   if (editor.tool !== t) editor.setTool(t);
   editor.setStyle(t, { color });
-  if (editing) { editing.color = color; editing.el.style.color = color; editing.el.focus(); }
+  if (editing) { editing.color = color; editing.el.style.color = shown(color); editing.el.focus(); }
 }
 
 // ---- another colour: the wheel ----------------------------------------------------
@@ -1176,12 +1212,13 @@ function updateToolbar() {
   const recolour = editor.tool === 'lasso' && editor.selection.size > 0;
   $('swatches').replaceChildren(...colors.map((c) => {
     const b = button('swatch', recolour ? `give the selection this colour (${c})` : c, !recolour && c === style.color, () => pickColor(c));
-    b.style.setProperty('--c', c);
+    // as the colour shows on this board (highlighters show as they are)
+    b.style.setProperty('--c', t === 'highlighter' ? c : shown(c));
     return b;
   }));
   // a colour of none of the swatches: the rainbow ring shows it is chosen
   custom.classList.toggle('on', !recolour && !colors.includes(style.color));
-  custom.style.setProperty('--c', style.color);
+  custom.style.setProperty('--c', t === 'highlighter' ? style.color : shown(style.color));
   if (recolour) return;
   $('sizes').replaceChildren(...SIZES[t].map((s, k) => {
     const name = ['small', 'medium', 'large'][k];
@@ -1230,7 +1267,7 @@ function placeEditor() {
   e.el.style.left = `${sx}px`;
   e.el.style.top = `${sy}px`;
   e.el.style.fontSize = `${e.size * c.zoom}px`;
-  e.el.style.color = e.color;
+  e.el.style.color = shown(e.color);
 }
 
 /** Write a text box: an existing one ({item}) or a new one at world point ({x, y}). */
@@ -1503,7 +1540,9 @@ export function start() {
   addEventListener('blur', () => { editor.spacePan = false; updateCursor(); });
 
   $('boardsBtn').addEventListener('click', () => toggleBoards());
-  $('newBoard').addEventListener('click', () => { location.hash = hashFor(newId()); toggleBoards(false); });
+  $('newBoard').addEventListener('click', () => newBoard('paper'));
+  $('newBlackboard').addEventListener('click', () => newBoard('blackboard'));
+  $('surface').addEventListener('change', (e) => setSurface(e.target.value));
   $('importBtn').addEventListener('click', () => $('importFile').click());
   $('importFile').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
