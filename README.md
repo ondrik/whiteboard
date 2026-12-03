@@ -14,11 +14,24 @@ no installation, no account; your boards stay in your browser.
   toolbar (the rainbow ring is any other colour). With a drawing tablet the line follows the
   pen's pressure; with a mouse, a fast line comes out a little thinner. A pen's eraser end
   erases.
-- **Erase** (`E`) whole strokes by brushing over them.
+- **Erase** (`E`) whole strokes by brushing over them, or — *partial* — only the parts the
+  eraser passes over; three sizes. The eraser leaves text and pictures alone.
+- **Write** (`T`): click to start a text box, click a text box to change it (or double-click
+  it with the lasso). Maths goes between `$…$` (in the line) or `$$…$$` (on its own), in LaTeX:
+  `$\frac{a}{b}$`, `$x_i^2$`, `$\sqrt[3]{x}$`, `$\sum_{k=1}^n$`, `$\int_0^\infty$`, Greek,
+  `$\mathbb{R}$`, `$\hat x$`, `$\left( … \right)$`, `pmatrix`, `cases`, `aligned` and
+  more; `\$` is a dollar. `Esc`, `Ctrl+Enter` or a click elsewhere finishes. The browser
+  draws the maths itself (MathML); what the converter does not know is shown in red.
+- **Pictures**: paste one (`Ctrl+V`), drop it on the board, or pick it with the picture
+  button. PNG, JPEG, GIF and WebP; very big ones are made smaller.
+- **Laser pointer** (`K`): a glowing red trail that fades a moment after you lift the pen —
+  for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
-  taken), then drag inside the dashed box to move them. `Delete` deletes them, `Ctrl+C` /
-  `Ctrl+X` / `Ctrl+V` copy, cut and paste (also into another board), `Ctrl+D` duplicates,
-  `Ctrl+A` selects everything. A colour picked while strokes are selected recolours them.
+  taken; text and pictures by their middle), then drag inside the dashed box to move them, or
+  its corner handle to resize them. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
+  copy, cut and paste (also into another board), `Ctrl+D` duplicates, `Ctrl+A` selects
+  everything. A colour picked while strokes or text are selected recolours them. Pasting text
+  from elsewhere makes a text box of it.
 - **Move around**: scroll to pan (`Shift`+scroll sideways), `Ctrl`+scroll or pinch to zoom,
   or drag with the middle button, with `Space` held, or with the hand tool.
   `Ctrl+=` / `Ctrl+−` zoom, `Ctrl+0` is 100 %, `Shift+1` (*fit*) shows the whole board, or
@@ -27,8 +40,8 @@ no installation, no account; your boards stay in your browser.
 - **Paper**: plain, dots, grid or lines (bottom right).
 - **Boards** (☰): every board is kept in this browser and saved as you draw; rename one by
   clicking its name. *save .svg* (`Ctrl+S`) downloads the board as an SVG picture — it shows
-  in any browser and on GitHub — with the board itself kept inside it, so that *open file…*
-  can read it back.
+  in any browser and on GitHub — with the board itself (pictures included) kept inside it, so
+  that *open file…* can read it back.
 
 It installs as an app (the browser's *install* button) and then starts without a network.
 
@@ -37,6 +50,10 @@ It installs as an app (the browser's *install* button) and then starts without a
 Saving boards to a GitHub repository (as [meditor](https://github.com/meditor-app/meditor-app.github.io)
 does for Markdown), then live sharing with a link (anyone with the link can edit, or only
 those with a password, or read-only links).
+
+## Licence
+
+[MIT](LICENSE).
 
 ## Development
 

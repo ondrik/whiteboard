@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Board, makeStroke, translate, plain, newId, changeBounds } from '../src/board.js';
+import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, plain, newId, changeBounds } from '../src/board.js';
 
 const stroke = (x, y, z = 0) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z });
 
@@ -23,7 +23,7 @@ test('translate keeps the id and moves the box', () => {
   assert.equal(t.id, s.id);
   assert.deepEqual(t.pts.slice(0, 2), [5, -3]);
   assert.equal(t.bbox[0], s.bbox[0] + 5);
-  assert.deepEqual(Object.keys(plain(t)).sort(), ['color', 'id', 'pts', 'size', 'tool', 'z']);
+  assert.deepEqual(Object.keys(plain(t)).sort(), ['color', 'id', 'kind', 'pts', 'size', 'tool', 'z']);
 });
 
 test('add, query bottom to top, bounds', () => {
@@ -106,4 +106,29 @@ test('history is capped', () => {
   const b = new Board();
   for (let i = 0; i < 520; i++) b.commit([], [stroke(i, 0)]);
   assert.equal(b.undoStack.length, 500);
+});
+
+test('text and pictures: boxes from their corner and size', () => {
+  const t = makeText({ x: 10, y: 20, text: 'hi $x$', size: 24, color: '#000000', w: 50, h: 30 });
+  assert.deepEqual(t.bbox, [10, 20, 60, 50]);
+  const i = makeImage({ x: -5, y: 0, w: 100, h: 50, asset: 'a'.repeat(64) });
+  assert.deepEqual(i.bbox, [-5, 0, 95, 50]);
+  for (const it of [t, i, makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 1] })]) {
+    const back = makeItem(plain(it));
+    assert.deepEqual(back, it);
+  }
+  assert.equal(makeItem({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 1] }).kind, 'stroke', 'records from before kinds are strokes');
+  assert.throws(() => makeItem({ kind: 'video' }));
+});
+
+test('scaling scales positions, widths, font sizes and picture sizes', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [10, 10, 0.5, 20, 10, 0.5] });
+  const s2 = transformItem(s, 2, 5, 0);
+  assert.deepEqual(s2.pts, [25, 20, 0.5, 45, 20, 0.5]);
+  assert.equal(s2.size, 4);
+  assert.equal(s2.id, s.id);
+  const t2 = transformItem(makeText({ x: 10, y: 10, text: 'a', size: 20, color: '#000000', w: 10, h: 26 }), 0.5, 0, 0);
+  assert.deepEqual([t2.x, t2.y, t2.size, t2.w, t2.h], [5, 5, 10, 5, 13]);
+  const i2 = transformItem(makeImage({ x: 0, y: 0, w: 100, h: 50, asset: 'a'.repeat(64) }), 3, 1, 1);
+  assert.deepEqual(i2.bbox, [1, 1, 301, 151]);
 });

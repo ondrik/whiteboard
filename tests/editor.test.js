@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Editor } from '../src/editor.js';
-import { Board, makeStroke } from '../src/board.js';
+import { Board, makeStroke, makeText, makeImage } from '../src/board.js';
 
 function setup(items = []) {
   const ed = new Editor(new Board(items));
@@ -113,7 +113,7 @@ test('during a move the selection is hidden from the board and drawn live', () =
   ed.pointerMove({ x: 45, y: 10 });
   assert.ok(ed.hidden.has(a.id));
   const live = ed.live();
-  assert.equal(live.moving.dx, 30);
+  assert.deepEqual([live.moving.f, live.moving.tx, live.moving.ty], [1, 30, 0]);
   assert.equal(live.selection[0], a.bbox[0] + 30);
   ed.pointerUp({ x: 45, y: 10 });
   assert.equal(boxes.length, 2);
@@ -215,4 +215,118 @@ test('the eraser\'s ring follows the pointer', () => {
   ed.setTool('eraser');
   ed.pointerMove({ x: 30, y: 40 });
   assert.deepEqual(ed.live().eraser.slice(0, 2), [30, 40]);
+});
+
+test('the partial eraser cuts a stroke in two, and undo makes it whole', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 100, 0, 0.5], z: 1 });
+  const ed = setup([s]);
+  ed.setTool('eraser');
+  ed.setEraser({ mode: 'partial', size: 6 });
+  drag(ed, line(50, -20, 50, 20));
+  const pieces = ed.board.all();
+  assert.equal(pieces.length, 2);
+  const [left, right] = pieces.sort((a, b) => a.pts[0] - b.pts[0]);
+  assert.equal(left.pts[0], 0);
+  assert.ok(left.pts[left.pts.length - 3] < 50 - 6);
+  assert.ok(right.pts[0] > 50 + 6);
+  assert.equal(right.pts[right.pts.length - 3], 100);
+  ed.undo();
+  assert.deepEqual(ed.board.all().map((i) => i.id), [s.id]);
+});
+
+test('the eraser leaves text and pictures alone', () => {
+  const t = makeText({ x: 0, y: 0, text: 'a', size: 20, color: '#000000', w: 100, h: 30, z: 1 });
+  const i = makeImage({ x: 0, y: 100, w: 100, h: 100, asset: 'a'.repeat(64), z: 2 });
+  const ed = setup([t, i]);
+  ed.setTool('eraser');
+  drag(ed, line(50, -10, 50, 250));
+  ed.setEraser({ mode: 'partial' });
+  drag(ed, line(50, -10, 50, 250));
+  assert.equal(ed.board.size, 2);
+});
+
+test('the selection\'s handle resizes it about its other corner', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 100, 100, 0.5], z: 1 });
+  const ed = setup([s]);
+  ed.setTool('lasso');
+  ed.setSelection([s.id]);
+  const h = ed.live().handle;
+  assert.ok(h);
+  drag(ed, [[h[0], h[1]], [h[0] + 50, h[1] + 50], [h[0] + 100, h[1] + 100]]);
+  const big = ed.board.get(s.id);
+  const [x0, y0] = s.bbox, [bx0, by0] = big.bbox;
+  assert.ok(Math.abs(bx0 - x0) < 1 && Math.abs(by0 - y0) < 1, 'the top-left corner stays');
+  assert.ok(big.size > 3.5 && big.size < 4.5, `about twice as thick: ${big.size}`);
+  assert.equal(ed.hidden.size, 0);
+  ed.undo();
+  assert.equal(ed.board.get(s.id).size, 2);
+});
+
+test('the text tool asks to write: a new box where clicked, or the box clicked on', () => {
+  const t = makeText({ x: 100, y: 100, text: 'hello', size: 24, color: '#000000', w: 60, h: 30, z: 1 });
+  const ed = setup([t]);
+  const asked = [];
+  ed.on((k, d) => { if (k === 'edit') asked.push(d); });
+  ed.setTool('text');
+  drag(ed, [[120, 110]]);
+  drag(ed, [[400, 400]]);
+  assert.equal(asked[0].item, t);
+  assert.ok(asked[1].x === 400 && asked[1].y < 400);
+  assert.equal(ed.board.size, 1, 'clicking makes nothing by itself');
+});
+
+test('committing text adds, changes, keeps unchanged, and deletes when emptied', () => {
+  const ed = setup();
+  const t = ed.commitText(null, { x: 0, y: 0, text: 'a', size: 24, color: '#000000', w: 10, h: 30 });
+  assert.equal(ed.board.size, 1);
+  const t2 = ed.commitText(t, { x: 0, y: 0, text: 'ab', size: 24, color: '#000000', w: 20, h: 30 });
+  assert.equal(t2.id, t.id);
+  assert.equal(ed.board.get(t.id).text, 'ab');
+  const steps = ed.board.undoStack.length;
+  ed.commitText(t2, { x: 0, y: 0, text: 'ab', size: 24, color: '#000000', w: 20, h: 30 });
+  assert.equal(ed.board.undoStack.length, steps, 'no change, no history');
+  ed.commitText(t2, { x: 0, y: 0, text: '  ', size: 24, color: '#000000', w: 0, h: 0 });
+  assert.equal(ed.board.size, 0);
+  assert.equal(ed.commitText(null, { x: 0, y: 0, text: '', size: 24, color: '#000000', w: 0, h: 0 }), null);
+  assert.equal(ed.board.size, 0);
+});
+
+test('pictures go in the middle of the view, at most most of the window, and are selected', () => {
+  const ed = setup();
+  const [a, b] = ed.insertImages([{ asset: 'a'.repeat(64), w: 4000, h: 2000 }, { asset: 'b'.repeat(64), w: 100, h: 100 }]);
+  assert.ok(a.w <= 600 && Math.abs(a.w / a.h - 2) < 0.01);
+  assert.equal(b.w, 100);
+  assert.ok(b.x > a.x + a.w, 'side by side');
+  assert.equal(ed.tool, 'lasso');
+  assert.deepEqual([...ed.selection].sort(), [a.id, b.id].sort());
+  const mid = (a.x + b.x + b.w) / 2;
+  assert.ok(Math.abs(mid - 500) < 1);
+});
+
+test('the lasso takes text and pictures by their middle; recolouring skips pictures', () => {
+  const t = makeText({ x: 10, y: 10, text: 'x', size: 20, color: '#000000', w: 20, h: 20, z: 1 });
+  const i = makeImage({ x: 10, y: 40, w: 20, h: 20, asset: 'a'.repeat(64), z: 2 });
+  const ed = setup([t, i]);
+  ed.setTool('lasso');
+  drag(ed, [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]]);
+  assert.equal(ed.selection.size, 2);
+  ed.recolorSelection('#c62f2f');
+  assert.equal(ed.board.get(t.id).color, '#c62f2f');
+  assert.equal(ed.board.get(i.id).asset, 'a'.repeat(64));
+  ed.copy();
+  ed.paste();
+  assert.equal(ed.board.size, 4);
+});
+
+test('the laser leaves a trail that fades, and nothing on the board', () => {
+  const ed = setup();
+  ed.setTool('laser');
+  drag(ed, line(0, 0, 100, 0, 5));
+  assert.equal(ed.board.size, 0);
+  assert.equal(ed.board.canUndo, false);
+  assert.equal(ed.live().lasers.length, 1);
+  const end = ed.lasers[0].end;
+  assert.ok(ed.pruneLasers(end + 100));
+  assert.ok(!ed.pruneLasers(end + 5000));
+  assert.equal(ed.live().lasers.length, 0);
 });

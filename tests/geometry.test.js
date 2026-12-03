@@ -121,3 +121,20 @@ test('far out, a stroke is drawn as a plain polyline with fewer points', async (
   assert.equal(simplePath([5, 5, 0.5], 10), 'M5 5L5.01 5');
   assert.equal(simplePath([], 1), '');
 });
+
+test('the partial eraser: untouched, cut, taken whole', async () => {
+  const { eraseStroke, segmentDistance, itemInLasso } = await import('../src/geometry.js');
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 100, 0, 0.5] });
+  assert.equal(eraseStroke(s, 50, 50, 60, 50, 5), null);
+  const pieces = eraseStroke(s, 30, -10, 30, 10, 5);
+  assert.equal(pieces.length, 2);
+  assert.ok(pieces[0][pieces[0].length - 3] <= 30 - 5);
+  assert.ok(pieces[1][0] >= 30 + 5);
+  assert.deepEqual(eraseStroke(s, -10, 0, 110, 0, 5), []);
+  assert.deepEqual(eraseStroke(s, 0, 0, 0, 0, 3).length, 1, 'erasing its end leaves the rest');
+  assert.equal(segmentDistance(0, 0, 10, 10, 0, 10, 10, 0), 0);
+  assert.equal(segmentDistance(0, 0, 10, 0, 0, 5, 10, 5), 5);
+  const sq = [0, 0, 10, 0, 10, 10, 0, 10];
+  assert.ok(itemInLasso({ kind: 'text', bbox: [2, 2, 8, 8] }, sq));
+  assert.ok(!itemInLasso({ kind: 'image', bbox: [8, 8, 30, 30] }, sq));
+});

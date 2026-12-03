@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toSVG, fromSVG, readItem } from '../src/svgfile.js';
-import { makeStroke } from '../src/board.js';
+import { makeStroke, makeText, makeImage } from '../src/board.js';
 
 const items = [
   makeStroke({ tool: 'highlighter', color: '#ffd43b', size: 18, pts: [0, 0, 0.5, 100, 0, 0.5], z: 1 }),
@@ -55,4 +55,44 @@ test('every item read from a file is checked', () => {
   assert.equal(back.skipped, 1);
   assert.equal(back.name, 'Imported board');
   assert.equal(back.background, 'none');
+});
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const A = 'a'.repeat(64);
+
+test('text and pictures survive the round trip; pictures are in the file once', () => {
+  const its = [
+    makeText({ x: 0, y: 0, text: 'Euler: $e^{i\\pi}+1=0$ <b>', size: 24, color: '#1f5fbf', w: 200, h: 32, z: 1 }),
+    makeImage({ x: 0, y: 50, w: 100, h: 100, asset: A, z: 2 }),
+    makeImage({ x: 200, y: 50, w: 50, h: 50, asset: A, z: 3 }),
+  ];
+  const svg = toSVG(its, { name: 't' }, new Map([[A, `data:image/png;base64,${PNG}`]]));
+  assert.equal(svg.split(PNG).length - 1, 1);
+  assert.equal((svg.match(/<use href="#asset-/g) || []).length, 2);
+  assert.match(svg, /<foreignObject[^>]*><div xmlns="http:\/\/www.w3.org\/1999\/xhtml"[^>]*>Euler: <math xmlns="http:\/\/www.w3.org\/1998\/Math\/MathML">/);
+  assert.ok(svg.includes('&lt;b&gt;') && !svg.includes('<b>'), 'text is escaped');
+  assert.ok(svg.lastIndexOf('<use ') < svg.indexOf('<foreignObject'), 'text over pictures, as on the board');
+  const back = fromSVG(svg);
+  assert.equal(back.items.length, 3);
+  assert.equal(back.items[0].text, its[0].text);
+  assert.deepEqual([...back.assets.keys()], [A]);
+  assert.equal(back.assets.get(A).type, 'image/png');
+});
+
+test('pictures without their data, or of other types, are left out', () => {
+  const img = { kind: 'image', x: 0, y: 0, w: 10, h: 10, asset: A };
+  const meta = `<metadata id="whiteboard"><![CDATA[${JSON.stringify({ format: 'whiteboard', version: 2, items: [img] })}]]></metadata>`;
+  assert.equal(fromSVG(`<svg>${meta}</svg>`).items.length, 0);
+  assert.equal(fromSVG(`<svg>${meta}<image id="asset-${A}" href="data:image/svg+xml;base64,PHN2Zz4="/></svg>`).items.length, 0);
+  assert.equal(fromSVG(`<svg>${meta}<image id="asset-${A}" href="javascript:alert(1)"/></svg>`).items.length, 0);
+  assert.equal(fromSVG(`<svg>${meta}<image id="asset-${A}" href="data:image/png;base64,${PNG}"/></svg>`).items.length, 1);
+});
+
+test('text and pictures from a file are checked', () => {
+  const t = { kind: 'text', x: 0, y: 0, text: 'a', size: 20, color: '#000000', w: 10, h: 10 };
+  assert.ok(readItem(t, 1));
+  for (const bad of [{ ...t, text: '' }, { ...t, text: 5 }, { ...t, text: 'x'.repeat(30000) }, { ...t, color: 'red' }, { ...t, w: -1 }, { ...t, size: 0 },
+    { kind: 'image', x: 0, y: 0, w: 0, h: 10, asset: A }, { kind: 'image', x: 0, y: 0, w: 10, h: 10, asset: '../x' }, { kind: 'script' }]) {
+    assert.equal(readItem(bad, 1), null, JSON.stringify(bad).slice(0, 80));
+  }
 });

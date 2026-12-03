@@ -1,32 +1,50 @@
 // The board's file: an SVG that any browser (and github.com) shows as a picture, with the
 // board itself kept inside it, in <metadata id="whiteboard">, as JSON. Opening the file
-// reads only that JSON; the drawing is there to be looked at.
+// reads only that JSON, and the pictures (each once, in <defs>, as data: URLs); the drawing
+// is there to be looked at.
 //
-// A file is untrusted when it is read: every item is checked and rebuilt, nothing else is
-// taken from it.
+// A file is untrusted when it is read: every item is checked and rebuilt, pictures are taken
+// only as base64 PNG, JPEG, GIF or WebP, nothing else is taken from it.
 //
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, plain } from './board.js';
+import { makeStroke, makeText, makeImage, plain } from './board.js';
+import { parseRich, toXML } from './math.js';
 
 export const FORMAT = 'whiteboard';
-export const VERSION = 1;
+export const VERSION = 2;
 export const BACKGROUNDS = ['none', 'dots', 'grid', 'lines'];
 export const PAPER = '#fcfbf8';
 export const HIGHLIGHT_OPACITY = 0.5;
+export const TEXT_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
+export const MATH_FONT = '"Latin Modern Math", "STIX Two Math", "Cambria Math", math';
+export const TEXT_LINE_HEIGHT = 1.3;
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
 const MAX_ITEMS = 200000;
 const MAX_POINTS = 3 * 100000;
+const MAX_TEXT = 20000;
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const ASSET = /^[0-9a-f]{64}$/;
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const num = (v) => String(Math.round(v * 100) / 100);
+
+/** A text box as XHTML (inside <foreignObject>): its text, and its maths as MathML. */
+export function textXHTML(it) {
+  const parts = parseRich(it.text).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
+  const style = `font-family:${TEXT_FONT};font-size:${num(it.size)}px;line-height:${TEXT_LINE_HEIGHT};color:${it.color};white-space:pre;margin:0`;
+  return `<div xmlns="http://www.w3.org/1999/xhtml" style="${xml(style)}">${parts}</div>`;
+}
 
 /**
  * The board as an SVG document.
  * @param {import('./board.js').Item[]} items  bottom to top
  * @param {{name?: string, background?: string}} meta
+ * @param {Map<string, string>} assets  asset id → data: URL, for the pictures among the items
  */
-export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}) {
+export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}, assets = new Map()) {
   let b = null;
   for (const it of items) b = union(b, it.bbox);
   b = b ? inflate(b, 32).map((v) => Math.round(v)) : [0, 0, 800, 600];
@@ -39,9 +57,26 @@ export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}) 
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}">`,
     `<title>${xml(name)}</title>`,
     `<metadata id="whiteboard"><![CDATA[${data}]]></metadata>`,
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${PAPER}"/>`,
   ];
-  for (const it of items) {
+  const used = [...new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))].filter((a) => assets.has(a));
+  if (used.length || items.some((it) => it.kind === 'text')) {
+    out.push('<defs>');
+    out.push('<style>mtd.wb-left{text-align:left}mtd.wb-right{text-align:right}.wb-err{color:#c62f2f}math{font-family:' + xml(MATH_FONT) + '}</style>');
+    for (const a of used) out.push(`<image id="asset-${a}" width="1" height="1" preserveAspectRatio="none" href="${xml(assets.get(a))}"/>`);
+    out.push('</defs>');
+  }
+  out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${PAPER}"/>`);
+  // text last: on the board it is over everything else too (textlayer.js)
+  const ordered = [...items.filter((it) => it.kind !== 'text'), ...items.filter((it) => it.kind === 'text')];
+  for (const it of ordered) {
+    if (it.kind === 'image') {
+      if (assets.has(it.asset)) out.push(`<use href="#asset-${it.asset}" transform="translate(${num(it.x)} ${num(it.y)}) scale(${num(it.w)} ${num(it.h)})"/>`);
+      continue;
+    }
+    if (it.kind === 'text') {
+      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w + 2)}" height="${num(it.h + 2)}">${textXHTML(it)}</foreignObject>`);
+      continue;
+    }
     const hl = it.tool === 'highlighter';
     const attrs = `fill="none" stroke="${xml(it.color)}" stroke-linecap="round" stroke-linejoin="round"` +
       (hl ? ` stroke-opacity="${HIGHLIGHT_OPACITY}" style="mix-blend-mode:multiply"` : '');
@@ -53,22 +88,52 @@ export function toSVG(items, { name = 'whiteboard', background = 'none' } = {}) 
   return out.join('\n');
 }
 
+const finite = (v, lim = 1e9) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < lim;
+
 /** A checked copy of an item read from a file, or null if it is not one. */
 export function readItem(raw, z) {
   if (!raw || typeof raw !== 'object') return null;
+  const kind = raw.kind ?? 'stroke';
+  if (kind === 'text') {
+    const { x, y, text, size, color, w, h } = raw;
+    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || w < 0 || h < 0) return null;
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return null;
+    if (typeof size !== 'number' || !(size > 0 && size <= 10000)) return null;
+    if (typeof color !== 'string' || !HEX.test(color)) return null;
+    return makeText({ x, y, text, size, color: color.toLowerCase(), w, h, z });
+  }
+  if (kind === 'image') {
+    const { x, y, w, h, asset } = raw;
+    if (!finite(x) || !finite(y) || !finite(w) || !finite(h) || !(w > 0) || !(h > 0)) return null;
+    if (typeof asset !== 'string' || !ASSET.test(asset)) return null;
+    return makeImage({ x, y, w, h, asset, z });
+  }
+  if (kind !== 'stroke') return null;
   const { tool, color, size, pts } = raw;
   if (!TOOLS.includes(tool)) return null;
-  if (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color)) return null;
+  if (typeof color !== 'string' || !HEX.test(color)) return null;
   if (typeof size !== 'number' || !(size > 0 && size <= 1000)) return null;
   if (!Array.isArray(pts) || pts.length < 3 || pts.length % 3 || pts.length > MAX_POINTS) return null;
-  if (!pts.every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e9)) return null;
+  if (!pts.every((v) => finite(v))) return null;
   return makeStroke({ tool, color: color.toLowerCase(), size, pts: pts.slice(), z });
+}
+
+/** The pictures kept in a file: asset id → {type, base64}. Only those that look right. */
+export function readAssets(text) {
+  const out = new Map();
+  for (const m of text.matchAll(/<image\b[^>]*>/g)) {
+    const tag = m[0];
+    const id = /\bid="asset-([0-9a-f]{64})"/.exec(tag)?.[1];
+    const href = /\bhref="data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})"/.exec(tag);
+    if (id && href) out.set(id, { type: href[1], base64: href[2] });
+  }
+  return out;
 }
 
 /**
  * The board kept in an SVG made by toSVG. Items get new ids, so that a file opened twice
- * does not clash with itself.
- * @returns {{name: string, background: string, items: import('./board.js').Item[], skipped: number}}
+ * does not clash with itself. Pictures whose data is missing are left out.
+ * @returns {{name: string, background: string, items: import('./board.js').Item[], assets: Map<string, {type: string, base64: string}>, skipped: number}}
  */
 export function fromSVG(text) {
   const m = /<metadata\b[^>]*\bid="whiteboard"[^>]*>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/metadata>/.exec(text);
@@ -77,13 +142,15 @@ export function fromSVG(text) {
   try { data = JSON.parse(m[1]); } catch { throw new Error('The board data in this file is damaged.'); }
   if (!data || data.format !== FORMAT) throw new Error('This SVG is not a whiteboard file.');
   if (!(data.version <= VERSION)) throw new Error('This file was made by a newer version of whiteboard.');
+  const assets = readAssets(text);
   const raw = Array.isArray(data.items) ? data.items.slice(0, MAX_ITEMS) : [];
   const items = [];
   for (const r of raw) {
     const it = readItem(r, items.length + 1);
-    if (it) items.push(it);
+    if (it && (it.kind !== 'image' || assets.has(it.asset))) items.push(it);
   }
   const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 200) : 'Imported board';
   const background = BACKGROUNDS.includes(data.background) ? data.background : 'none';
-  return { name, background, items, skipped: (Array.isArray(data.items) ? data.items.length : 0) - items.length };
+  const usedAssets = new Map([...assets].filter(([id]) => items.some((it) => it.kind === 'image' && it.asset === id)));
+  return { name, background, items, assets: usedAssets, skipped: (Array.isArray(data.items) ? data.items.length : 0) - items.length };
 }

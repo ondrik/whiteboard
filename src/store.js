@@ -1,13 +1,14 @@
 // Boards kept in this browser (IndexedDB).
 //
-// Two stores: `boards` holds one small record per board (its name, when it changed, where it
-// was looked at, its paper), `items` one record per stroke, keyed [board, item]. A change is
-// saved as the items it adds and removes, so that saving does not grow with the board.
+// Three stores: `boards` holds one small record per board (its name, when it changed, where
+// it was looked at, its paper), `items` one record per item, keyed [board, item], and
+// `assets` the pictures, each once, keyed by the SHA-256 of its bytes. A change is saved as
+// the items it adds and removes, so that saving does not grow with the board.
 //
 // Browser only. The records are plain: see board.js's `plain`.
 
 const DB = 'whiteboard';
-const VERSION = 1;
+const VERSION = 2;
 
 /** @typedef {{id: string, name: string, created: number, updated: number, camera?: {x: number, y: number, zoom: number}, background?: string}} BoardMeta */
 
@@ -19,6 +20,7 @@ function db() {
       const d = req.result;
       if (!d.objectStoreNames.contains('boards')) d.createObjectStore('boards', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('items')) d.createObjectStore('items', { keyPath: ['b', 'id'] });
+      if (!d.objectStoreNames.contains('assets')) d.createObjectStore('assets', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -83,4 +85,17 @@ export async function deleteBoard(id) {
   tx.objectStore('boards').delete(id);
   tx.objectStore('items').delete(itemsOf(id));
   return done(tx);
+}
+
+/** Keep a picture. @param {{id: string, blob: Blob}} asset */
+export async function putAsset(asset) {
+  const tx = (await db()).transaction('assets', 'readwrite');
+  tx.objectStore('assets').put(asset);
+  return done(tx);
+}
+
+/** A picture's bytes, or undefined. @returns {Promise<Blob|undefined>} */
+export async function getAsset(id) {
+  const tx = (await db()).transaction('assets');
+  return (await result(tx.objectStore('assets').get(id)))?.blob;
 }

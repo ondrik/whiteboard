@@ -7,13 +7,16 @@
 // drawn within this frame's time) is stood in for by a coarser one, or by its old self.
 //
 // Over the tiles go the paper's pattern (beneath, in fact: tiles are transparent) and what
-// the editor draws live: the stroke in progress, the lasso, the selection, the eraser.
+// the editor draws live: the stroke in progress, the lasso, the selection, the eraser, the
+// laser. Strokes and pictures are drawn here; text is not (textlayer.js puts it over the
+// canvas as HTML and MathML).
 //
 // Browser only (canvas); the geometry it draws is tested in geometry.test.js.
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
 import { PAPER, HIGHLIGHT_OPACITY } from './svgfile.js';
+import { LASER_FADE_MS } from './editor.js';
 
 const TILE = 256;
 const MAX_TILES = 320; // ~80 MB of pixels at most
@@ -84,6 +87,52 @@ export class Renderer {
     this.tiles = new Map();
     this.pending = false;
     this.spare = [];
+    /** pictures: asset id → {bitmap, state}; `loadAsset` (set by ui.js) fetches the bytes */
+    this.bitmaps = new Map();
+    /** @type {(id: string) => Promise<Blob|undefined>} */
+    this.loadAsset = async () => undefined;
+  }
+
+  /** A picture's bitmap, or null while it is being loaded (its tiles are drawn again then). */
+  bitmap(id) {
+    let b = this.bitmaps.get(id);
+    if (b) return b.bitmap;
+    b = { bitmap: null, state: 'loading' };
+    this.bitmaps.set(id, b);
+    this.loadAsset(id)
+      .then((blob) => (blob ? createImageBitmap(blob) : null))
+      .then((bmp) => {
+        b.bitmap = bmp;
+        b.state = bmp ? 'ready' : 'missing';
+        for (const it of this.editor.board.items.values()) if (it.kind === 'image' && it.asset === id) this.invalidate(it.bbox);
+      })
+      .catch(() => { b.state = 'missing'; });
+    return null;
+  }
+
+  /** A picture just made: no need to load it. */
+  addBitmap(id, bitmap) { this.bitmaps.set(id, { bitmap, state: 'ready' }); }
+
+  /** Draw a picture item (a grey box while it loads, a crossed one if it is missing). */
+  drawImageItem(ctx, it) {
+    const bmp = this.bitmap(it.asset);
+    if (bmp) { ctx.drawImage(bmp, it.x, it.y, it.w, it.h); return; }
+    ctx.fillStyle = '#e9ecef';
+    ctx.fillRect(it.x, it.y, it.w, it.h);
+    if (this.bitmaps.get(it.asset)?.state === 'missing') {
+      ctx.strokeStyle = '#adb5bd';
+      ctx.lineWidth = Math.max(it.w, it.h) / 100;
+      ctx.beginPath();
+      ctx.moveTo(it.x, it.y); ctx.lineTo(it.x + it.w, it.y + it.h);
+      ctx.moveTo(it.x + it.w, it.y); ctx.lineTo(it.x, it.y + it.h);
+      ctx.stroke();
+    }
+  }
+
+  /** Draw an item of the board: a stroke (detailed or plain) or a picture; text is not drawn here. */
+  drawItem(ctx, it, scale = Infinity) {
+    if (it.kind === 'image') this.drawImageItem(ctx, it);
+    else if (it.kind === 'stroke') drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale));
   }
 
   resize(width, height, dpr) {
@@ -117,7 +166,7 @@ export class Renderer {
     const size = TILE / s;
     const rect = [i * size, j * size, (i + 1) * size, (j + 1) * size];
     const { board, hidden } = this.editor;
-    const items = board.query(rect).filter((it) => !hidden.has(it.id));
+    const items = board.query(rect).filter((it) => it.kind !== 'text' && !hidden.has(it.id));
     let canvas = null;
     if (items.length) {
       canvas = this.spare.pop() ?? document.createElement('canvas');
@@ -127,8 +176,8 @@ export class Renderer {
       ctx.clearRect(0, 0, TILE, TILE);
       ctx.setTransform(s, 0, 0, s, -i * TILE, -j * TILE);
       prepare(ctx);
-      if (s >= DETAIL_SCALE) for (const it of items) drawStroke(ctx, it);
-      else for (const it of items) drawStroke(ctx, it, simpleOf(it, s));
+      ctx.imageSmoothingQuality = 'high';
+      for (const it of items) this.drawItem(ctx, it, s);
     }
     const key = `${level}/${i}/${j}`;
     const old = this.tiles.get(key);
@@ -200,6 +249,7 @@ export class Renderer {
     ctx.setTransform(scale, 0, 0, scale, -c.x * scale, -c.y * scale);
     prepare(ctx);
     this.#drawLive(c.zoom);
+    if (this.editor.pruneLasers(performance.now())) more = true;
     if (more) this.request();
   }
 
@@ -248,8 +298,9 @@ export class Renderer {
     const live = this.editor.live();
     if (live.moving) {
       ctx.save();
-      ctx.translate(live.moving.dx, live.moving.dy);
-      for (const it of live.moving.items) drawStroke(ctx, it);
+      const { f, tx, ty } = live.moving;
+      ctx.transform(f, 0, 0, f, tx, ty);
+      for (const it of live.moving.items) this.drawItem(ctx, it);
       ctx.restore();
     }
     if (live.stroke) {
@@ -288,5 +339,43 @@ export class Renderer {
       ctx.strokeStyle = '#6b7785';
       ctx.stroke();
     }
+    if (live.handle) {
+      const [x, y, h] = live.handle;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - h * 0.6, y - h * 0.6, h * 1.2, h * 1.2);
+      ctx.strokeStyle = this.accent;
+      ctx.lineWidth = 1.5 / zoom;
+      ctx.strokeRect(x - h * 0.6, y - h * 0.6, h * 1.2, h * 1.2);
+    }
+    this.#drawLasers(live.lasers, zoom);
+  }
+
+  /** The laser: a red line with a glow, fading once the pen is lifted. */
+  #drawLasers(trails, zoom) {
+    if (!trails.length) return;
+    const { ctx } = this;
+    const now = performance.now();
+    for (const t of trails) {
+      const alpha = t.end === null ? 1 : Math.max(0, 1 - (now - t.end) / LASER_FADE_MS);
+      if (!alpha || t.pts.length < 2) continue;
+      // a smooth curve through the midpoints, as a pen's stroke is drawn
+      const q = t.pts, n = q.length / 2;
+      const p = new Path2D();
+      p.moveTo(q[0], q[1]);
+      if (n === 1) p.lineTo(q[0] + 0.01 / zoom, q[1]);
+      for (let k = 1; k < n - 1; k++) p.quadraticCurveTo(q[2 * k], q[2 * k + 1], (q[2 * k] + q[2 * k + 2]) / 2, (q[2 * k + 1] + q[2 * k + 3]) / 2);
+      if (n > 1) p.lineTo(q[2 * n - 2], q[2 * n - 1]);
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = 'rgba(255, 40, 40, 0.9)';
+      ctx.shadowBlur = 12 * this.dpr;
+      ctx.strokeStyle = 'rgba(255, 60, 60, 0.85)';
+      ctx.lineWidth = 7 / zoom;
+      ctx.stroke(p);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 235, 235, 0.95)';
+      ctx.lineWidth = 2.5 / zoom;
+      ctx.stroke(p);
+    }
+    ctx.globalAlpha = 1;
   }
 }
