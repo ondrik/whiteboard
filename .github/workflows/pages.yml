@@ -41,7 +41,12 @@ jobs:
         with:
           ref: master
       - name: Collect the site
-        run: mkdir _site && cp -r index.html manifest.webmanifest sw.js icons src _site/
+        run: |
+          mkdir _site && cp -r index.html manifest.webmanifest sw.js icons src _site/
+          # which commit this is, for the label in the boards panel (src/version.js)
+          build="{ commit: '$(git rev-parse HEAD)', date: '$(git log -1 --format=%cs)' }"
+          sed -i "s|^export const BUILD = null;|export const BUILD = ${build};|" _site/src/version.js
+          grep -q "^export const BUILD = { commit" _site/src/version.js
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

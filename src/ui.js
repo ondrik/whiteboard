@@ -21,6 +21,7 @@ import { Auth, AUTH_KEY, credentialStore, keepSignIn, signInReturn } from './aut
 import { GitHub, isConflict, isSafePath, isSafeRef } from './github.js';
 import { merge3, fingerprint } from './merge.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
+import { versionLabel } from './version.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
@@ -1602,6 +1603,10 @@ export function start() {
   setInterval(() => { if (session) { session.tick(); sendAwareness(true); } }, 10000);
   addEventListener('online', () => relay?.retryNow());
   addEventListener('pagehide', () => { session?.close(); });
+
+  const version = versionLabel();
+  $('version').textContent = version.text;
+  $('version').href = version.href;
 
   addEventListener('hashchange', navigate);
   addEventListener('pagehide', () => { finishEdit(); flush(); });
