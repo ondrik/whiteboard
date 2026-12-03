@@ -12,14 +12,21 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (milestone 2) and live sharing (milestone 3) must keep it so: a relay may only be as small
   and stateless as meditor's `worker/relay.js`.
 - `node --test tests/*.test.js` must pass with **zero `node_modules`**.
-- **Only `ui.js` (and `render.js`, which draws on the canvas it is given) touch the DOM; only
-  `store.js` touches IndexedDB.** Geometry, the camera, the board and its history, the editor
-  (tools and gestures), the file format and navigation are pure modules with headless tests;
-  `tests/app.test.js` checks this.
+- **Only `ui.js`, `render.js` (the canvas it is given) and `textlayer.js` (the text boxes'
+  layer) touch the DOM; only `store.js` touches IndexedDB.** Geometry, the camera, the board
+  and its history, the editor (tools and gestures), LaTeX → MathML (`math.js`), the file
+  format and navigation are pure modules with headless tests; `tests/app.test.js` checks
+  this.
+- **Text is never parsed as HTML.** `math.js` turns LaTeX into a tree of only the MathML
+  tags and attributes it writes itself, with text as text; `textlayer.js` builds it with
+  `createElementNS` / `createTextNode`, `toXML` escapes it for files. Keep it so: no
+  `innerHTML`, and nothing from a board's text as a tag or attribute name.
 - **Board files are untrusted.** `svgfile.js`'s `fromSVG` reads only the JSON in
   `<metadata id="whiteboard">` and rebuilds every item through `readItem`, which checks every
-  field; keep it so for any new kind of item. In `toSVG`, the JSON has `<` and `>` escaped,
-  so that it holds no markup and cannot end its CDATA block.
+  field; keep it so for any new kind of item. Pictures are taken only as base64 PNG, JPEG,
+  GIF or WebP (`readAssets`), and are stored under the SHA-256 of their bytes as computed
+  here, not the id the file gives. In `toSVG`, the JSON has `<` and `>` escaped, so that it
+  holds no markup and cannot end its CDATA block.
 - `index.html` carries a Content Security Policy (a `<meta>`; Pages cannot send headers): no
   inline scripts, styles, style attributes or handlers (setting `el.style` from a module is
   fine), and network access only to this site. A new host (GitHub's API, a relay) must be
@@ -37,8 +44,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   `Path2D` and the exported file.
 - Items are frozen; every change is "replace these items by those", which gives undo/redo
   for free. Gestures that make several changes (an eraser drag) share a history `group`.
-- `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
-  live layer (stroke in progress, lasso, selection, eraser) on top every frame.
+- Items are strokes, text boxes (`$…$` / `$$…$$` LaTeX in plain text; w × h measured when
+  edited) and pictures (an `asset`: the SHA-256 of bytes kept once in IndexedDB's `assets`).
+  Every change, moves and resizes included, is `transformItem` or a replacement.
+- `render.js` draws strokes and pictures in cached 256 px tiles at power-of-two zoom
+  levels, and the live layer (stroke in progress, lasso, selection and its resize handle,
+  eraser, laser) on top every frame. Text is HTML + MathML in `textlayer.js`, over the
+  canvas: so text is always above ink and pictures (the .svg writes it last to match).
+- The eraser touches strokes only; its partial mode cuts a stroke into pieces
+  (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - The board itself is always paper-coloured; the theme changes only the controls.
 
 ## Hosting
@@ -59,9 +73,10 @@ merge a pull request. Merging deploys the site.
 
 1. **Drawing (done):** pen with pressure, highlighter, stroke eraser, lasso (move, delete,
    copy/paste, recolour), pan/zoom, undo/redo, boards in the browser, .svg export/import.
+   Then: partial eraser, text with LaTeX maths, pictures, resize handle, laser pointer.
 2. **Saving to GitHub**, as in meditor: open/commit a board's .svg in a repository, with
    meditor's GitHub App sign-in and conflict handling.
 3. **Live sharing:** peer to peer (WebRTC) with a small signalling relay; "anyone with the
    link can edit" by default, with optional password (encrypted sync) and read-only links
    (signed changes).
-Later: partial eraser, text, shapes, images, PDF/PNG export, touch and Apple Pencil.
+Later: shapes, PDF/PNG export, touch and Apple Pencil, removing pictures no board uses.

@@ -13,7 +13,14 @@ import { strokeBBox, intersects, union, TOOLS } from './geometry.js';
 /** @typedef {import('./geometry.js').BBox} BBox */
 /**
  * @typedef {Readonly<{kind: 'stroke', id: string, tool: 'pen'|'highlighter', color: string,
- *   size: number, pts: number[], z: number, bbox: BBox}>} Item
+ *   size: number, pts: number[], z: number, bbox: BBox}>} Stroke
+ * @typedef {Readonly<{kind: 'text', id: string, x: number, y: number, text: string, size: number,
+ *   color: string, w: number, h: number, z: number, bbox: BBox}>} Text
+ *   (x, y) its top-left corner; w × h as measured when it was last edited
+ * @typedef {Readonly<{kind: 'image', id: string, x: number, y: number, w: number, h: number,
+ *   asset: string, z: number, bbox: BBox}>} Image
+ *   `asset`: the SHA-256 of the picture's bytes, kept apart (store.js)
+ * @typedef {Stroke | Text | Image} Item
  */
 
 const HISTORY = 500;
@@ -27,24 +34,66 @@ export function newId(len = 12) {
   return s;
 }
 
-/** @returns {Item} */
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** @returns {Stroke} */
 export function makeStroke({ id = newId(), tool, color, size, pts, z = 0 }) {
   if (!TOOLS.includes(tool)) throw new Error(`unknown tool ${tool}`);
   return Object.freeze({ kind: 'stroke', id, tool, color, size, pts, z, bbox: strokeBBox(tool, size, pts) });
 }
 
-/** The item moved by (dx, dy), keeping its id. @param {Item} item @returns {Item} */
-export function translate(item, dx, dy) {
-  const pts = item.pts.slice();
-  for (let i = 0; i + 1 < pts.length; i += 3) {
-    pts[i] = Math.round((pts[i] + dx) * 100) / 100;
-    pts[i + 1] = Math.round((pts[i + 1] + dy) * 100) / 100;
-  }
-  return makeStroke({ ...item, pts });
+/** @returns {Text} */
+export function makeText({ id = newId(), x, y, text, size, color, w = 0, h = 0, z = 0 }) {
+  return Object.freeze({ kind: 'text', id, x, y, text, size, color, w, h, z, bbox: [x, y, x + w, y + h] });
 }
 
+/** @returns {Image} */
+export function makeImage({ id = newId(), x, y, w, h, asset, z = 0 }) {
+  return Object.freeze({ kind: 'image', id, x, y, w, h, asset, z, bbox: [x, y, x + w, y + h] });
+}
+
+/** An item of any kind from its fields (a stored record has no `kind` if it is a stroke). */
+export function makeItem(r) {
+  switch (r.kind ?? 'stroke') {
+    case 'stroke': return makeStroke(r);
+    case 'text': return makeText(r);
+    case 'image': return makeImage(r);
+  }
+  throw new Error(`unknown kind of item ${r.kind}`);
+}
+
+/**
+ * The item scaled by `f` and moved by (tx, ty): each point p goes to p·f + t. Strokes get
+ * thicker and text bigger with the scale. Keeps the id.
+ * @template {Item} T @param {T} item @returns {T}
+ */
+export function transformItem(item, f, tx, ty) {
+  const X = (x) => r2(x * f + tx), Y = (y) => r2(y * f + ty);
+  switch (item.kind) {
+    case 'stroke': {
+      const pts = item.pts.slice();
+      for (let i = 0; i + 1 < pts.length; i += 3) { pts[i] = X(pts[i]); pts[i + 1] = Y(pts[i + 1]); }
+      return /** @type {T} */ (makeStroke({ ...item, pts, size: f === 1 ? item.size : r2(item.size * f) || 0.01 }));
+    }
+    case 'text':
+      return /** @type {T} */ (makeText({ ...item, x: X(item.x), y: Y(item.y), size: f === 1 ? item.size : r2(item.size * f) || 0.01, w: r2(item.w * f), h: r2(item.h * f) }));
+    case 'image':
+      return /** @type {T} */ (makeImage({ ...item, x: X(item.x), y: Y(item.y), w: r2(item.w * f), h: r2(item.h * f) }));
+  }
+  return item;
+}
+
+/** The item moved by (dx, dy), keeping its id. */
+export const translate = (item, dx, dy) => transformItem(item, 1, dx, dy);
+
 /** What is stored of an item (its box is computed again when it is read). */
-export const plain = ({ id, tool, color, size, pts, z }) => ({ id, tool, color, size, pts, z });
+export function plain(it) {
+  switch (it.kind) {
+    case 'text': { const { id, x, y, text, size, color, w, h, z } = it; return { kind: 'text', id, x, y, text, size, color, w, h, z }; }
+    case 'image': { const { id, x, y, w, h, asset, z } = it; return { kind: 'image', id, x, y, w, h, asset, z }; }
+    default: { const { id, tool, color, size, pts, z } = it; return { kind: 'stroke', id, tool, color, size, pts, z }; }
+  }
+}
 
 const byZ = (a, b) => a.z - b.z;
 

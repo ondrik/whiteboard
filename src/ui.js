@@ -1,10 +1,12 @@
 // The page: the only module that touches the DOM. It wires the browser's events to the
 // editor, the editor to the renderer, and boards to the browser's storage.
 
-import { Board, makeStroke, plain, newId, changeBounds } from './board.js';
+import { Board, makeItem, plain, newId, changeBounds } from './board.js';
 import { Editor, PEN_COLORS, HIGHLIGHTER_COLORS, SIZES } from './editor.js';
 import { Renderer } from './render.js';
-import { toSVG, fromSVG, BACKGROUNDS } from './svgfile.js';
+import { TextLayer } from './textlayer.js';
+import { toSVG, fromSVG, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
+import { toScreen, toWorld } from './camera.js';
 import { boardFromHash, hashFor, fileName } from './nav.js';
 import { fit } from './camera.js';
 import * as store from './store.js';
@@ -16,6 +18,7 @@ const UNTITLED = 'Untitled board';
 
 /** @type {Editor} */ let editor;
 /** @type {Renderer} */ let renderer;
+/** @type {TextLayer} */ let textLayer;
 /** @type {import('./store.js').BoardMeta | null} */ let meta = null;
 /** unsaved changes: id → the item now, or null when it is gone */
 const dirty = new Map();
@@ -101,7 +104,7 @@ async function openBoard(id) {
   if (!m) { m = newMeta(id); await store.putBoard(m); }
   const items = [];
   for (const r of await store.loadItems(id)) {
-    try { items.push(makeStroke(r)); } catch { /* a record this version cannot read */ }
+    try { items.push(makeItem(r)); } catch { /* a record this version cannot read */ }
   }
   const board = new Board(items);
   unhook?.();
@@ -110,13 +113,16 @@ async function openBoard(id) {
   unhook = board.onChange((change) => {
     const box = changeBounds(change);
     if (box) renderer.invalidate(box);
+    textLayer.sync();
     for (const it of change.removed) dirty.set(it.id, null);
     for (const it of change.added) dirty.set(it.id, it);
     scheduleSave();
   });
   renderer.background = BACKGROUNDS.includes(m.background) ? m.background : 'dots';
+  finishEdit();
   editor.setBoard(board, m.camera ?? centred());
   renderer.invalidateAll();
+  textLayer.sync();
   localStorage.setItem(LAST, id);
   showMeta();
   if (!$('boardsPanel').hidden) await fillBoardList();
@@ -205,9 +211,23 @@ function rename() {
 
 // ---- files --------------------------------------------------------------------
 
-function exportSVG() {
+const dataURL = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+async function exportSVG() {
   if (!meta) return;
-  const svg = toSVG(editor.board.all(), { name: meta.name, background: renderer.background });
+  finishEdit();
+  const items = editor.board.all();
+  const assets = new Map();
+  for (const id of new Set(items.filter((it) => it.kind === 'image').map((it) => it.asset))) {
+    const blob = await store.getAsset(id);
+    if (blob) assets.set(id, await dataURL(blob));
+  }
+  const svg = toSVG(items, { name: meta.name, background: renderer.background }, assets);
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   const a = document.createElement('a');
   a.href = url;
@@ -223,6 +243,15 @@ async function importFile(file) {
   try { data = fromSVG(await file.text()); } catch (err) { toast(err.message, 8000); return; }
   const m = newMeta(newId(), data.name);
   m.background = data.background;
+  // the pictures: kept under the hash of their bytes (which a file cannot lie about)
+  const rename = new Map();
+  for (const [id, { type, base64 }] of data.assets) {
+    const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+    const real = await sha256(bytes);
+    await store.putAsset({ id: real, blob: new Blob([bytes], { type }) });
+    rename.set(id, real);
+  }
+  data.items = data.items.map((it) => (it.kind === 'image' ? makeItem({ ...it, asset: rename.get(it.asset) }) : it));
   const b = data.items.reduce((acc, it) => acc ? [Math.min(acc[0], it.bbox[0]), Math.min(acc[1], it.bbox[1]), Math.max(acc[2], it.bbox[2]), Math.max(acc[3], it.bbox[3])] : [...it.bbox], null);
   if (b) m.camera = fit(b, innerWidth, innerHeight);
   await store.saveChange(m, [], data.items.map(plain));
@@ -233,14 +262,20 @@ async function importFile(file) {
 
 // ---- toolbar ------------------------------------------------------------------
 
-/** The drawing tool whose colours and widths the toolbar shows. */
-const styleTool = () => (editor.tool === 'highlighter' ? 'highlighter' : 'pen');
+/** The tool whose colours and sizes the toolbar shows: pen, highlighter or text. */
+const styleTool = () => (['highlighter', 'text'].includes(editor.tool) ? editor.tool : 'pen');
 
 function buildToolbar() {
   for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => editor.setTool(b.dataset.tool));
   $('customColor').addEventListener('input', (e) => pickColor(e.target.value));
   $('undo').addEventListener('click', () => editor.undo());
   $('redo').addEventListener('click', () => editor.redo());
+  $('imageBtn').addEventListener('click', () => $('imageFile').click());
+  $('imageFile').addEventListener('change', (e) => {
+    const files = [...(e.target.files ?? [])];
+    e.target.value = '';
+    addImageFiles(files);
+  });
   updateToolbar();
 }
 
@@ -249,54 +284,86 @@ function pickColor(color) {
   const t = styleTool();
   if (editor.tool !== t) editor.setTool(t);
   editor.setStyle(t, { color });
+  if (editing) { editing.color = color; editing.el.style.color = color; editing.el.focus(); }
 }
 
 function pickSize(size) {
   const t = styleTool();
   if (editor.tool !== t) editor.setTool(t);
   editor.setStyle(t, { size });
+  if (editing) { editing.size = size; placeEditor(); editing.el.focus(); }
+}
+
+function button(cls, title, pressed, onClick, content) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.setAttribute('aria-pressed', String(pressed));
+  if (content) b.append(content);
+  b.addEventListener('click', onClick);
+  return b;
 }
 
 function updateToolbar() {
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === editor.tool));
+  const canvas = $('board');
+  canvas.className = `board tool-${editor.tool}`;
+  updateCursor();
+  const custom = $('customColor').parentElement;
+  if (editor.tool === 'eraser') {
+    // the eraser's options take the colours' place
+    const { mode, size } = editor.eraser;
+    custom.hidden = true;
+    $('swatches').replaceChildren(
+      button('mode', 'erase whole strokes', mode === 'stroke', () => editor.setEraser({ mode: 'stroke' }), 'strokes'),
+      button('mode', 'erase only where the eraser passes', mode === 'partial', () => editor.setEraser({ mode: 'partial' }), 'partial'),
+    );
+    $('sizes').replaceChildren(...SIZES.eraser.map((r, k) => {
+      const dot = document.createElement('span');
+      dot.className = 'ring';
+      dot.style.width = dot.style.height = `${6 + k * 5}px`;
+      return button('icon size', `eraser ${['small', 'medium', 'large'][k]}`, r === size, () => editor.setEraser({ size: r }), dot);
+    }));
+    return;
+  }
+  if (editor.tool === 'laser' || editor.tool === 'pan') {
+    custom.hidden = true;
+    $('swatches').replaceChildren();
+    $('sizes').replaceChildren();
+    return;
+  }
+  custom.hidden = false;
   const t = styleTool();
   const style = editor.styles[t];
-  const colors = t === 'pen' ? PEN_COLORS : HIGHLIGHTER_COLORS;
+  const colors = t === 'highlighter' ? HIGHLIGHTER_COLORS : PEN_COLORS;
   const recolour = editor.tool === 'lasso' && editor.selection.size > 0;
   $('swatches').replaceChildren(...colors.map((c) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'swatch';
+    const b = button('swatch', recolour ? `give the selection this colour (${c})` : c, !recolour && c === style.color, () => pickColor(c));
     b.style.setProperty('--c', c);
-    b.title = recolour ? `give the selection this colour (${c})` : c;
-    b.setAttribute('aria-label', b.title);
-    b.setAttribute('aria-pressed', String(!recolour && c === style.color));
-    b.addEventListener('click', () => pickColor(c));
     return b;
   }));
   $('customColor').value = style.color;
   // a colour of none of the swatches: the rainbow ring shows it is chosen
-  const custom = $('customColor').parentElement;
   custom.classList.toggle('on', !recolour && !colors.includes(style.color));
   custom.style.setProperty('--c', style.color);
   $('sizes').replaceChildren(...SIZES[t].map((s, k) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'icon size';
-    b.title = ['thin', 'medium', 'thick'][k] ?? `${s}`;
-    b.setAttribute('aria-label', `${b.title} ${t}`);
-    b.setAttribute('aria-pressed', String(s === style.size));
-    const dot = document.createElement('span');
-    dot.className = 'dot';
-    const px = t === 'pen' ? 3 + k * 4 : 6 + k * 4;
-    dot.style.width = dot.style.height = `${px}px`;
-    b.append(dot);
-    b.addEventListener('click', () => pickSize(s));
-    return b;
+    const name = ['small', 'medium', 'large'][k];
+    let mark;
+    if (t === 'text') {
+      mark = document.createElement('span');
+      mark.className = 'letter';
+      mark.textContent = 'A';
+      mark.style.fontSize = `${11 + k * 4}px`;
+    } else {
+      mark = document.createElement('span');
+      mark.className = 'dot';
+      const px = t === 'pen' ? 3 + k * 4 : 6 + k * 4;
+      mark.style.width = mark.style.height = `${px}px`;
+    }
+    return button('icon size', `${name} ${t}`, s === style.size, () => pickSize(s), mark);
   }));
-  const canvas = $('board');
-  canvas.className = `board tool-${editor.tool}`;
-  updateCursor();
 }
 
 function updateHistory() {
@@ -316,6 +383,126 @@ function updateCursor() {
   c.classList.toggle('over-selection', overSelection || editor.gesture?.kind === 'move');
 }
 
+// ---- text ---------------------------------------------------------------------
+
+/** The text box being written: the textarea, and where and how the box will be. */
+let editing = null;
+
+function placeEditor() {
+  const e = editing;
+  const c = editor.camera;
+  const [sx, sy] = toScreen(c, e.x, e.y);
+  e.el.style.left = `${sx}px`;
+  e.el.style.top = `${sy}px`;
+  e.el.style.fontSize = `${e.size * c.zoom}px`;
+  e.el.style.color = e.color;
+}
+
+/** Write a text box: an existing one ({item}) or a new one at world point ({x, y}). */
+function startEdit({ item = null, x, y }) {
+  finishEdit();
+  const style = editor.styles.text;
+  const ta = document.createElement('textarea');
+  ta.className = 'texteditor';
+  ta.spellcheck = false;
+  ta.value = item?.text ?? '';
+  ta.placeholder = 'text, $maths$ or $$maths$$';
+  ta.setAttribute('aria-label', 'text: maths between $…$ (inline) or $$…$$ (displayed)');
+  editing = { item, x: item?.x ?? x, y: item?.y ?? y, size: item?.size ?? style.size, color: item?.color ?? style.color, el: ta };
+  if (item) { textLayer.editing = item.id; textLayer.sync(); }
+  placeEditor();
+  document.body.append(ta);
+  ta.addEventListener('blur', () => finishEdit());
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); }
+  });
+  setTimeout(() => ta.focus(), 0);
+}
+
+function finishEdit() {
+  if (!editing) return;
+  const e = editing;
+  editing = null;
+  e.el.remove();
+  textLayer.editing = null;
+  const text = e.el.value.replace(/\s+$/, '');
+  const { w, h } = text ? textLayer.measure(text, e.size) : { w: 0, h: 0 };
+  editor.commitText(e.item, { x: e.x, y: e.y, text, size: e.size, color: e.color, w, h });
+  textLayer.sync();
+}
+
+// ---- pictures -----------------------------------------------------------------
+
+const MAX_SIDE = 4096;
+
+async function sha256(bytes) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Put picture files on the board, around world point `at` (or the middle of the view). */
+async function addImageFiles(files, at = null) {
+  const pictures = [];
+  for (const f of files) {
+    if (!IMAGE_TYPES.includes(f.type)) { toast(`${f.name || 'This file'} is not a PNG, JPEG, GIF or WebP picture.`); continue; }
+    try {
+      let blob = f;
+      let bmp = await createImageBitmap(blob);
+      if (Math.max(bmp.width, bmp.height) > MAX_SIDE) {
+        // very big pictures are made smaller (a board is not a photo archive)
+        const k = MAX_SIDE / Math.max(bmp.width, bmp.height);
+        const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        blob = await c.convertToBlob({ type: f.type === 'image/png' ? 'image/png' : 'image/jpeg', quality: 0.9 });
+        bmp = await createImageBitmap(blob);
+      }
+      const id = await sha256(await blob.arrayBuffer());
+      await store.putAsset({ id, blob });
+      renderer.addBitmap(id, bmp);
+      pictures.push({ asset: id, w: bmp.width, h: bmp.height });
+    } catch (err) {
+      console.error(err);
+      toast(`Could not read the picture ${f.name ?? ''}: ${err?.message ?? err}`);
+    }
+  }
+  editor.insertImages(pictures, at);
+}
+
+// ---- clipboard ----------------------------------------------------------------
+
+/** What was last copied from a board here: the clipboard holds this marker for it. */
+let copyMark = null;
+
+function onCopy(e, cut = false) {
+  if (typing(document.activeElement) || !editor.selection.size) return;
+  e.preventDefault();
+  if (cut) editor.cut(); else editor.copy();
+  copyMark = `whiteboard:${newId()}`;
+  e.clipboardData.setData('text/plain', copyMark);
+}
+
+function onPaste(e) {
+  if (typing(document.activeElement)) return;
+  const data = e.clipboardData;
+  if (!data) return;
+  e.preventDefault();
+  const files = [...data.files].filter((f) => f.type.startsWith('image/'));
+  const text = data.getData('text/plain');
+  const at = editor.pointer;
+  if (files.length) { addImageFiles(files, at); return; }
+  if (text && text === copyMark) { editor.paste(); return; }
+  if (text.trim()) {
+    // text from elsewhere: a text box with it, under the pointer
+    const [x, y] = at ?? toWorld(editor.camera, innerWidth / 2, innerHeight / 2);
+    const size = editor.styles.text.size;
+    const { w, h } = textLayer.measure(text, size);
+    const item = editor.commitText(null, { x, y, text, size, color: editor.styles.text.color, w, h });
+    if (item) { editor.setTool('lasso'); editor.setSelection([item.id]); }
+    return;
+  }
+  if (editor.clipboard) editor.paste();
+}
+
 // ---- input --------------------------------------------------------------------
 
 function pointerInput(e, base = e) {
@@ -330,7 +517,7 @@ function wireCanvas(canvas) {
   let active = null;
   canvas.addEventListener('pointerdown', (e) => {
     if (active !== null) return;
-    if (e.button === 1) e.preventDefault(); // no autoscroll
+    e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
     toggleBoards(false);
     document.activeElement?.blur?.();
     active = e.pointerId;
@@ -363,6 +550,19 @@ function wireCanvas(canvas) {
     if (active === null) { editor.pointer = null; renderer.request(); }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('dblclick', (e) => {
+    if (editor.tool !== 'lasso') return;
+    const item = editor.textAt(e.clientX, e.clientY);
+    if (item) { editor.clearSelection(); startEdit({ item }); }
+  });
+  // pictures dropped on the board
+  canvas.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  canvas.addEventListener('drop', (e) => {
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    e.preventDefault();
+    addImageFiles(files, toWorld(editor.camera, e.clientX, e.clientY));
+  });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     editor.wheel({ x: e.clientX, y: e.clientY, dx: e.deltaX, dy: e.deltaY, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, deltaMode: e.deltaMode });
@@ -392,9 +592,7 @@ function onKeyDown(e) {
     if (k === 'z') act(() => (e.shiftKey ? editor.redo() : editor.undo()));
     else if (k === 'y') act(() => editor.redo());
     else if (k === 'a') act(() => editor.selectAll());
-    else if (k === 'c') { if (editor.selection.size) act(() => editor.copy()); }
-    else if (k === 'x') { if (editor.selection.size) act(() => editor.cut()); }
-    else if (k === 'v') { if (editor.clipboard) act(() => editor.paste()); }
+    // Ctrl+C, X, V: the copy, cut and paste events (they see the system clipboard)
     else if (k === 'd') act(() => editor.duplicate());
     else if (k === 's') act(exportSVG);
     else if (k === '=' || k === '+') act(() => editor.zoomBy(1.25));
@@ -411,7 +609,7 @@ function onKeyDown(e) {
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
   if (e.key === 'Escape') { toggleBoards(false); return act(() => editor.clearSelection()); }
-  const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso' };
+  const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', k: 'laser' };
   if (tools[k] && !e.shiftKey) act(() => editor.setTool(tools[k]));
 }
 
@@ -431,11 +629,14 @@ export function start() {
   editor = new Editor();
   renderer = new Renderer(canvas, editor);
   renderer.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || renderer.accent;
+  textLayer = new TextLayer($('textLayer'), editor);
+  renderer.loadAsset = (id) => store.getAsset(id);
   editor.on((kind, data) => {
-    if (kind === 'view') { renderer.request(); updateZoom(); scheduleViewSave(); }
-    else if (kind === 'live' || kind === 'selection') renderer.request();
-    else if (kind === 'hidden') renderer.invalidate(data);
+    if (kind === 'view') { renderer.request(); textLayer.sync(); updateZoom(); scheduleViewSave(); if (editing) placeEditor(); }
+    else if (kind === 'live' || kind === 'selection') { renderer.request(); if (editor.gesture?.kind === 'move' || editor.gesture?.kind === 'scale') textLayer.sync(); }
+    else if (kind === 'hidden') { renderer.invalidate(data); textLayer.sync(); }
     else if (kind === 'history') updateHistory();
+    else if (kind === 'edit') startEdit(data);
     if (kind === 'tool' || kind === 'style' || kind === 'selection') updateToolbar();
   });
 
@@ -449,6 +650,9 @@ export function start() {
   buildToolbar();
   addEventListener('keydown', onKeyDown);
   addEventListener('keyup', onKeyUp);
+  document.addEventListener('copy', (e) => onCopy(e));
+  document.addEventListener('cut', (e) => onCopy(e, true));
+  document.addEventListener('paste', onPaste);
   addEventListener('blur', () => { editor.spacePan = false; updateCursor(); });
 
   $('boardsBtn').addEventListener('click', () => toggleBoards());
@@ -474,7 +678,7 @@ export function start() {
   });
 
   addEventListener('hashchange', navigate);
-  addEventListener('pagehide', flush);
+  addEventListener('pagehide', () => { finishEdit(); flush(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   navigate();
 }

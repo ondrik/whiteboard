@@ -1,23 +1,26 @@
 // The editor: tools, gestures, the selection and the camera, on top of a Board.
 //
 // It is told about the pointer in screen (CSS pixel) coordinates and turns that into strokes,
-// erasing, lasso selections, moves and panning. It knows nothing of the DOM or the canvas:
-// ui.js feeds it events, render.js draws what `live()` describes, and both listen to it.
+// erasing, lasso selections, moves and resizes, text boxes to edit, the laser pointer and
+// panning. It knows nothing of the DOM or the canvas: ui.js feeds it events, render.js and
+// textlayer.js draw what `live()` describes, and they all listen to it.
 //
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, translate, newId } from './board.js';
-import { strokeHitsSweep, strokeInLasso, pointsBBox, inflate, contains, intersects } from './geometry.js';
+import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId } from './board.js';
+import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
 export const HIGHLIGHTER_COLORS = ['#ffd43b', '#8ce99a', '#ffa8d0', '#91d5ff'];
-export const SIZES = { pen: [1.2, 2.5, 5], highlighter: [10, 18, 32] };
-export const TOOL_NAMES = ['pen', 'highlighter', 'eraser', 'lasso', 'pan'];
+export const SIZES = { pen: [1.2, 2.5, 5], highlighter: [10, 18, 32], text: [16, 24, 40], eraser: [6, 12, 24] };
+export const TOOL_NAMES = ['pen', 'highlighter', 'eraser', 'lasso', 'text', 'laser', 'pan'];
 
-const ERASER_PX = 9; // the eraser's radius on screen
 const MIN_STEP_PX = 0.75; // closer points than this (on screen) are not kept
 const STREAMLINE = 0.55; // how far a new point moves the stroke toward the pointer
+const HANDLE_PX = 9; // the resize handle's half-size on screen
+const SELECTION_PAD_PX = 5; // the selection's dashed box is this far out
+export const LASER_FADE_MS = 900; // a laser trail fades this long after the pen is lifted
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -39,10 +42,13 @@ export class Editor {
     this.styles = {
       pen: { color: PEN_COLORS[0], size: SIZES.pen[1] },
       highlighter: { color: HIGHLIGHTER_COLORS[0], size: SIZES.highlighter[1] },
+      text: { color: PEN_COLORS[0], size: SIZES.text[1] },
     };
+    /** whole strokes, or the parts of them it passes over; radius in screen pixels */
+    this.eraser = { mode: 'stroke', size: SIZES.eraser[1] };
     /** @type {Set<string>} */
     this.selection = new Set();
-    /** items not to be drawn from the board (they are drawn live, being moved) */
+    /** items not to be drawn from the board (they are drawn live: being moved, or edited) */
     this.hidden = new Set();
     /** held space: the pointer pans whatever the tool */
     this.spacePan = false;
@@ -50,6 +56,9 @@ export class Editor {
     this.gesture = null;
     /** where the pointer is, in world coordinates (for the eraser's ring) */
     this.pointer = null;
+    /** laser trails: world points [x, y, …] and when they ended (null while drawn) */
+    /** @type {{pts: number[], end: number|null}[]} */
+    this.lasers = [];
     /** @type {Item[] | null} */
     this.clipboard = null;
     this.pasteCount = 0;
@@ -58,7 +67,10 @@ export class Editor {
     this.setBoard(board);
   }
 
-  /** Listen for 'view', 'live', 'tool', 'style', 'selection', 'history', 'hidden' (data: a box). */
+  /**
+   * Listen for 'view', 'live', 'tool', 'style', 'selection', 'history', 'hidden' (data: a box)
+   * and 'edit' (data: {item} or {x, y}: a text box to edit, or to start there).
+   */
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit(kind, data) { for (const fn of this.listeners) fn(kind, data); }
 
@@ -68,6 +80,7 @@ export class Editor {
     this.gesture = null;
     this.selection = new Set();
     this.hidden = new Set();
+    this.lasers = [];
     this.unlisten = board.onChange(() => {
       // what undo took away cannot stay selected
       const kept = [...this.selection].filter((id) => board.has(id));
@@ -98,10 +111,17 @@ export class Editor {
     this.emit('live');
   }
 
-  /** @param {'pen'|'highlighter'} tool @param {{color?: string, size?: number}} style */
+  /** @param {'pen'|'highlighter'|'text'} tool @param {{color?: string, size?: number}} style */
   setStyle(tool, style) {
     Object.assign(this.styles[tool], style);
     this.emit('style');
+  }
+
+  /** @param {{mode?: 'stroke'|'partial', size?: number}} e */
+  setEraser(e) {
+    Object.assign(this.eraser, e);
+    this.emit('style');
+    this.emit('live');
   }
 
   // ---- pointer ----------------------------------------------------------------
@@ -135,13 +155,26 @@ export class Editor {
       this.#erase(wx, wy, wx, wy);
     } else if (tool === 'lasso') {
       const box = this.selectionBox();
-      if (box && contains(inflate(box, 6 / this.camera.zoom), wx, wy)) {
+      const pad = SELECTION_PAD_PX / this.camera.zoom;
+      const h = HANDLE_PX / this.camera.zoom;
+      if (box && Math.abs(wx - (box[2] + pad)) <= h && Math.abs(wy - (box[3] + pad)) <= h) {
+        // the handle: scale about the opposite corner
+        this.gesture = { kind: 'scale', anchor: [box[0], box[1]], corner: [box[2], box[3]], start: [wx, wy], f: 1 };
+        this.#setHidden(new Set(this.selection));
+      } else if (box && contains(inflate(box, pad), wx, wy)) {
         this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
         this.#setHidden(new Set(this.selection));
       } else {
         this.clearSelection();
         this.gesture = { kind: 'lasso', pts: [wx, wy] };
       }
+    } else if (tool === 'text') {
+      const hit = this.textAt(e.x, e.y);
+      this.emit('edit', hit ? { item: hit } : { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
+      return;
+    } else if (tool === 'laser') {
+      this.gesture = { kind: 'laser', trail: { pts: [wx, wy], end: null } };
+      this.lasers.push(this.gesture.trail);
     }
     this.emit('live');
   }
@@ -162,11 +195,18 @@ export class Editor {
       case 'erase': this.#erase(g.last[0], g.last[1], wx, wy); g.last = [wx, wy]; break;
       case 'lasso': g.pts.push(r2(wx), r2(wy)); break;
       case 'move': g.dx = wx - g.start[0]; g.dy = wy - g.start[1]; break;
+      case 'scale': {
+        const [ax, ay] = g.anchor, [cx, cy] = g.corner;
+        const diag = (cx - ax) + (cy - ay);
+        g.f = diag > 0 ? Math.max(0.05, ((wx - g.start[0]) + (wy - g.start[1]) + diag) / diag) : 1;
+        break;
+      }
+      case 'laser': g.trail.pts.push(r2(wx), r2(wy)); break;
     }
     this.emit('live');
   }
 
-  /** @param {PointerInput} e */
+  /** @param {PointerInput | null} e */
   pointerUp(e) {
     const g = this.gesture;
     if (!g) return;
@@ -177,18 +217,31 @@ export class Editor {
       if (g.pts.length) this.board.commit([], [makeStroke({ tool: g.tool, color: g.color, size: g.size, pts: g.pts, z: this.board.nextZ() })]);
     } else if (g.kind === 'lasso') {
       this.#finishLasso(g.pts);
-    } else if (g.kind === 'move') {
-      const dx = r2(g.dx), dy = r2(g.dy);
-      const items = [...this.selection].map((id) => this.board.get(id)).filter(Boolean);
+    } else if (g.kind === 'move' || g.kind === 'scale') {
+      const [f, tx, ty] = this.#transformOf(g);
+      const items = this.#selected();
       this.#setHidden(new Set());
-      if (dx || dy) this.board.commit(items, items.map((it) => translate(it, dx, dy)));
+      if (f !== 1 || tx || ty) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty)));
       this.emit('selection');
+    } else if (g.kind === 'laser') {
+      g.trail.end = e?.time ?? 0;
     }
     this.emit('live');
   }
 
   /** The gesture was taken away (the window lost the pointer): keep what was drawn. */
   pointerCancel() { this.pointerUp(null); }
+
+  /** A move or resize as p ↦ p·f + t. */
+  #transformOf(g) {
+    if (g.kind === 'move') return [1, r2(g.dx), r2(g.dy)];
+    const f = Math.round(g.f * 1000) / 1000;
+    return [f, r2(g.anchor[0] * (1 - f)), r2(g.anchor[1] * (1 - f))];
+  }
+
+  #selected() {
+    return [...this.selection].map((id) => this.board.get(id)).filter(Boolean).sort((a, b) => a.z - b.z);
+  }
 
   #addPoint(g, e, first, last = false) {
     const [rx, ry] = cam.toWorld(this.camera, e.x, e.y);
@@ -215,17 +268,31 @@ export class Editor {
     g.pts.push(r2(x), r2(y), r2(g.p));
   }
 
+  /** The eraser takes strokes only: text and pictures are deleted with the lasso. */
   #erase(x0, y0, x1, y1) {
-    const r = ERASER_PX / this.camera.zoom;
+    const r = this.eraser.size / this.camera.zoom;
     const rect = inflate([Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)], r);
-    const hits = this.board.query(rect).filter((it) => strokeHitsSweep(it, x0, y0, x1, y1, r));
-    if (hits.length) this.board.commit(hits, [], this.gesture?.group);
+    const strokes = this.board.query(rect).filter((it) => it.kind === 'stroke');
+    const group = this.gesture?.group;
+    if (this.eraser.mode === 'partial') {
+      const before = [], after = [];
+      for (const it of strokes) {
+        const pieces = eraseStroke(it, x0, y0, x1, y1, r);
+        if (!pieces) continue;
+        before.push(it);
+        for (const pts of pieces) after.push(makeStroke({ ...it, id: newId(), pts }));
+      }
+      if (before.length) this.board.commit(before, after, group);
+      return;
+    }
+    const hits = strokes.filter((it) => strokeHitsSweep(it, x0, y0, x1, y1, r));
+    if (hits.length) this.board.commit(hits, [], group);
   }
 
   #finishLasso(poly) {
     if (poly.length < 6) return;
     const box = pointsBBox(poly);
-    const ids = this.board.query(box).filter((it) => strokeInLasso(it, poly)).map((it) => it.id);
+    const ids = this.board.query(box).filter((it) => itemInLasso(it, poly)).map((it) => it.id);
     this.setSelection(ids);
   }
 
@@ -237,23 +304,91 @@ export class Editor {
 
   // ---- what is drawn on top of the board -----------------------------------------
 
-  /** What render.js draws over the board: the stroke being drawn, the lasso, a move… */
+  /** What is drawn over the board: the stroke in progress, the lasso, a move, the laser… */
   live() {
     const g = this.gesture;
     const z = this.camera.zoom;
-    const out = { stroke: null, lasso: null, moving: null, selection: null, eraser: null, panning: g?.kind === 'pan' };
+    const out = {
+      stroke: null, lasso: null, moving: null, selection: null, handle: null, eraser: null,
+      lasers: this.lasers, panning: g?.kind === 'pan',
+    };
     if (g?.kind === 'draw') out.stroke = { tool: g.tool, color: g.color, size: g.size, pts: g.pts };
     if (g?.kind === 'lasso') out.lasso = g.pts;
     const box = this.selectionBox();
     if (box) {
-      const dx = g?.kind === 'move' ? g.dx : 0, dy = g?.kind === 'move' ? g.dy : 0;
-      out.selection = [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy];
-      if (g?.kind === 'move') out.moving = { items: [...this.selection].map((id) => this.board.get(id)).filter(Boolean), dx, dy };
+      const transforming = g?.kind === 'move' || g?.kind === 'scale';
+      const [f, tx, ty] = transforming ? this.#transformOf(g) : [1, 0, 0];
+      out.selection = [box[0] * f + tx, box[1] * f + ty, box[2] * f + tx, box[3] * f + ty];
+      if (transforming) out.moving = { items: this.#selected(), f, tx, ty };
+      const pad = SELECTION_PAD_PX / z;
+      if (this.tool === 'lasso') out.handle = [out.selection[2] + pad, out.selection[3] + pad, HANDLE_PX / z];
     }
     if ((this.tool === 'eraser' || g?.kind === 'erase') && this.pointer && g?.kind !== 'pan') {
-      out.eraser = [this.pointer[0], this.pointer[1], ERASER_PX / z];
+      out.eraser = [this.pointer[0], this.pointer[1], this.eraser.size / z];
     }
     return out;
+  }
+
+  /** Forget laser trails that have faded by `now`; true while some are still to be drawn. */
+  pruneLasers(now) {
+    this.lasers = this.lasers.filter((t) => t.end === null || now - t.end < LASER_FADE_MS);
+    return this.lasers.length > 0;
+  }
+
+  // ---- text and pictures --------------------------------------------------------
+
+  /** The topmost text box under screen point (x, y), if any. */
+  textAt(x, y) {
+    const [wx, wy] = cam.toWorld(this.camera, x, y);
+    const pad = 4 / this.camera.zoom;
+    const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind === 'text' && contains(inflate(it.bbox, pad), wx, wy));
+    return hits[hits.length - 1] ?? null;
+  }
+
+  /**
+   * A text box was edited (`old`), or written anew (`old` null). Empty text deletes it.
+   * @param {import('./board.js').Text | null} old
+   * @param {{x: number, y: number, text: string, size: number, color: string, w: number, h: number}} fields
+   */
+  commitText(old, fields) {
+    const current = old ? this.board.get(old.id) : null;
+    if (!fields.text.trim()) {
+      if (current) this.board.commit([current], []);
+      return null;
+    }
+    if (current && current.text === fields.text && current.color === fields.color && current.size === fields.size) return current;
+    const item = makeText({ ...fields, w: r2(fields.w), h: r2(fields.h), id: current?.id, z: current?.z ?? this.board.nextZ() });
+    this.board.commit(current ? [current] : [], [item]);
+    return item;
+  }
+
+  /**
+   * Put pictures on the board, side by side, around world point `at` (or the middle of the
+   * view): at their own size on screen, but no bigger than most of the window.
+   * @param {{asset: string, w: number, h: number}[]} pictures  w × h in pixels
+   */
+  insertImages(pictures, at = null) {
+    if (!pictures.length) return [];
+    const z = this.camera.zoom;
+    const gap = 16 / z;
+    const sized = pictures.map(({ asset, w, h }) => {
+      const k = Math.min(1, (this.width * 0.6) / w, (this.height * 0.6) / h) / z;
+      return { asset, w: r2(w * k), h: r2(h * k) };
+    });
+    const total = sized.reduce((s, p) => s + p.w, 0) + gap * (sized.length - 1);
+    const tallest = Math.max(...sized.map((p) => p.h));
+    const view = cam.viewRect(this.camera, this.width, this.height);
+    const [cx, cy] = at ?? [(view[0] + view[2]) / 2, (view[1] + view[3]) / 2];
+    let x = cx - total / 2;
+    const items = sized.map((p) => {
+      const it = makeImage({ ...p, x: r2(x), y: r2(cy - tallest / 2), z: this.board.nextZ() });
+      x += p.w + gap;
+      return it;
+    });
+    this.board.commit([], items);
+    this.setTool('lasso');
+    this.setSelection(items.map((it) => it.id));
+    return items;
   }
 
   // ---- selection --------------------------------------------------------------
@@ -284,7 +419,7 @@ export class Editor {
 
   copy() {
     if (!this.selection.size) return false;
-    this.clipboard = [...this.selection].map((id) => this.board.get(id)).filter(Boolean).sort((a, b) => a.z - b.z);
+    this.clipboard = this.#selected();
     this.pasteCount = 0;
     return true;
   }
@@ -297,7 +432,7 @@ export class Editor {
   paste(items = this.clipboard) {
     if (!items?.length) return;
     let b = null;
-    for (const it of items) b = b ? [Math.min(b[0], it.bbox[0]), Math.min(b[1], it.bbox[1]), Math.max(b[2], it.bbox[2]), Math.max(b[3], it.bbox[3])] : [...it.bbox];
+    for (const it of items) b = union(b, it.bbox);
     const view = cam.viewRect(this.camera, this.width, this.height);
     let dx, dy;
     if (items === this.clipboard && intersects(b, view)) {
@@ -308,22 +443,22 @@ export class Editor {
       dx = cx - (b[0] + b[2]) / 2;
       dy = cy - (b[1] + b[3]) / 2;
     }
-    const copies = items.map((it) => translate(makeStroke({ ...it, id: newId(), z: this.board.nextZ() }), dx, dy));
+    const copies = items.map((it) => translate(makeItem({ ...it, id: newId(), z: this.board.nextZ() }), dx, dy));
     this.board.commit([], copies);
     this.setTool('lasso');
     this.setSelection(copies.map((c) => c.id));
   }
 
-  /** Give the selected strokes `color`. */
+  /** Give the selected strokes and text `color`. */
   recolorSelection(color) {
-    const items = [...this.selection].map((id) => this.board.get(id)).filter((it) => it && it.color !== color);
-    if (items.length) this.board.commit(items, items.map((it) => makeStroke({ ...it, color })));
+    const items = this.#selected().filter((it) => 'color' in it && it.color !== color);
+    if (items.length) this.board.commit(items, items.map((it) => makeItem({ ...it, color })));
   }
 
   duplicate() {
     if (!this.selection.size) return;
-    const items = [...this.selection].map((id) => this.board.get(id)).filter(Boolean).sort((a, b) => a.z - b.z);
-    const copies = items.map((it) => translate(makeStroke({ ...it, id: newId(), z: this.board.nextZ() }), 24 / this.camera.zoom, 24 / this.camera.zoom));
+    const d = 24 / this.camera.zoom;
+    const copies = this.#selected().map((it) => translate(makeItem({ ...it, id: newId(), z: this.board.nextZ() }), d, d));
     this.board.commit([], copies);
     this.setSelection(copies.map((c) => c.id));
   }

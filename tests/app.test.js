@@ -49,10 +49,10 @@ test('every id ui.js looks up is in the page', () => {
   for (const m of read('src/ui.js').matchAll(/\$\('([^']+)'\)/g)) assert.ok(ids.has(m[1]), `#${m[1]} is not in index.html`);
 });
 
-test('only ui.js and render.js touch the DOM; only store.js the storage', () => {
+test('only ui.js, render.js and textlayer.js touch the DOM; only store.js the storage', () => {
   for (const f of readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js'))) {
     const src = read(`src/${f}`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    if (!['ui.js', 'render.js', 'main.js'].includes(f)) assert.doesNotMatch(src, /\b(document|window|navigator|location)\.|\bnew Path2D\b|\brequestAnimationFrame\(/, f);
+    if (!['ui.js', 'render.js', 'textlayer.js', 'main.js'].includes(f)) assert.doesNotMatch(src, /\b(document|window|navigator|location)\.|\bnew Path2D\b|\brequestAnimationFrame\(/, f);
     if (f !== 'store.js') assert.doesNotMatch(src, /\bindexedDB\b/, f);
   }
 });

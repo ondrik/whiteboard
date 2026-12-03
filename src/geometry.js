@@ -183,3 +183,70 @@ export function simplePath(pts, minLen) {
   if (!kept) d += `L${fmt(pts[0] + 0.01)} ${fmt(pts[1])}`;
   return d;
 }
+
+/** Do the segments a–b and c–d cross? */
+function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  const o = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+  return o(ax, ay, bx, by, cx, cy) !== o(ax, ay, bx, by, dx, dy) && o(cx, cy, dx, dy, ax, ay) !== o(cx, cy, dx, dy, bx, by);
+}
+
+/** Distance between the segments a–b and c–d. */
+export function segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
+  if (segmentsCross(ax, ay, bx, by, cx, cy, dx, dy)) return 0;
+  return Math.min(
+    distToSegment(ax, ay, cx, cy, dx, dy), distToSegment(bx, by, cx, cy, dx, dy),
+    distToSegment(cx, cy, ax, ay, bx, by), distToSegment(dx, dy, ax, ay, bx, by),
+  );
+}
+
+/**
+ * The partial eraser: what is left of a stroke after an eraser of radius r swept from
+ * (x0, y0) to (x1, y1). null when it did not touch the stroke; otherwise the pieces left, as
+ * point lists (none when it took everything). Where the eraser passes, the stroke is first
+ * cut into short steps, so that the cut follows the eraser's edge.
+ * @returns {number[][] | null}
+ */
+export function eraseStroke(item, x0, y0, x1, y1, r) {
+  const { pts, tool, size } = item;
+  const n = Math.floor(pts.length / 3);
+  const b = item.bbox;
+  if (Math.max(x0, x1) < b[0] - r || Math.min(x0, x1) > b[2] + r || Math.max(y0, y1) < b[1] - r || Math.min(y0, y1) > b[3] + r) return null;
+  const half = (p) => widthAt(tool, size, p) / 2;
+  const maxHalf = widthAt(tool, size, 1) / 2;
+  const step = Math.max(Math.min(r, maxHalf * 2) / 3, 0.05);
+  const dense = [];
+  for (let i = 0; i < n; i++) {
+    const ax = pts[3 * i], ay = pts[3 * i + 1], ap = pts[3 * i + 2];
+    dense.push(ax, ay, ap);
+    if (i === n - 1) break;
+    const bx = pts[3 * i + 3], by = pts[3 * i + 4], bp = pts[3 * i + 5];
+    if (segmentDistance(ax, ay, bx, by, x0, y0, x1, y1) > r + maxHalf) continue;
+    const k = Math.min(2000, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+    for (let j = 1; j < k; j++) {
+      const t = j / k;
+      dense.push(Math.round((ax + (bx - ax) * t) * 100) / 100, Math.round((ay + (by - ay) * t) * 100) / 100, Math.round((ap + (bp - ap) * t) * 100) / 100);
+    }
+  }
+  const pieces = [];
+  let cur = [];
+  let erased = false;
+  for (let i = 0; i < dense.length; i += 3) {
+    const gone = distToSegment(dense[i], dense[i + 1], x0, y0, x1, y1) <= r + half(dense[i + 2]);
+    if (gone) {
+      erased = true;
+      if (cur.length) pieces.push(cur);
+      cur = [];
+    } else cur.push(dense[i], dense[i + 1], dense[i + 2]);
+  }
+  if (cur.length) pieces.push(cur);
+  if (!erased) return null;
+  // a lone point left at a cut is a crumb, not a dot someone drew
+  return pieces.filter((p) => p.length > 3);
+}
+
+/** Does the lasso take the item? A stroke by its points, text and images by their middle. */
+export function itemInLasso(item, poly) {
+  if (item.kind === 'stroke' || !item.kind) return strokeInLasso(item, poly);
+  const b = item.bbox;
+  return pointInPolygon((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, poly);
+}
