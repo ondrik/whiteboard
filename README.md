@@ -75,7 +75,10 @@ node --test tests/*.test.js      # the tests (Node 20 or later)
 node worker/dev-relay.mjs        # a relay for sharing on localhost (the page uses it there)
 ```
 
-The relay is deployed with `cd worker && npx wrangler deploy` (Cloudflare's free plan is
-enough: one Durable Object per shared board, hibernating while no one draws).
+The relay runs on Cloudflare's free plan (one Durable Object per shared board, hibernating
+while no one draws). The `relay` workflow deploys it when `worker/` changes on `master`, or
+by hand (*Actions → relay → Run workflow*); it needs the repository secrets
+`CLOUDFLARE_API_TOKEN` (a token from the *Edit Cloudflare Workers* template) and
+`CLOUDFLARE_ACCOUNT_ID`. By hand: `cd worker && npx wrangler deploy`.
 
 See [CLAUDE.md](CLAUDE.md) for the rules the code keeps.
