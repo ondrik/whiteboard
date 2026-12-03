@@ -158,6 +158,7 @@ mtd.wb-right { text-align: right; }
 .texteditor::placeholder { color: #9aa5b1; }
 
 .board.tool-text { cursor: text; }
+.board.tool-text.over-selection { cursor: move; }
 .board.tool-laser { cursor: crosshair; }
 
 /* ---- floating controls ------------------------------------------------------ */

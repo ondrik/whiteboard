@@ -988,10 +988,14 @@ function wireCanvas(canvas) {
     const events = active !== null && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ce of events.length ? events : [e]) editor.pointerMove(pointerInput(ce, e));
     sendAwareness();
-    if (active === null && editor.tool === 'lasso') {
-      const box = editor.selectionBox();
+    if (active === null && (editor.tool === 'lasso' || editor.tool === 'text')) {
+      // over what a drag would move: the selection, a text box or picture (in the text tool a
+      // picture only: a text box there is clicked to be edited)
+      const box = editor.tool === 'lasso' ? editor.selectionBox() : null;
       const [wx, wy] = editor.pointer;
-      const over = !!box && wx >= box[0] && wx <= box[2] && wy >= box[1] && wy <= box[3];
+      const inBox = !!box && wx >= box[0] && wx <= box[2] && wy >= box[1] && wy <= box[3];
+      const hit = inBox ? null : editor.movableAt(e.clientX, e.clientY);
+      const over = inBox || (!!hit && (editor.tool === 'lasso' || hit.kind === 'image'));
       if (over !== overSelection) { overSelection = over; updateCursor(); }
     }
   });

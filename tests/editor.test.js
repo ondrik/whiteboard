@@ -362,3 +362,57 @@ test('the text box being edited is hidden, and stays hidden through a move', () 
   ed.setEditing(null);
   assert.equal(ed.hidden.size, 0);
 });
+
+test('the lasso grabs a text box or a picture at once and drags it; a stroke needs the lasso', () => {
+  const s = pen(200, 200);
+  const t = makeText({ x: 10, y: 10, text: 'x', size: 20, color: '#000000', w: 40, h: 20, z: 2 });
+  const i = makeImage({ x: 100, y: 10, w: 50, h: 50, asset: 'a'.repeat(64), z: 3 });
+  const ed = setup([s, t, i]);
+  ed.setTool('lasso');
+  drag(ed, line(20, 20, 70, 120));
+  assert.deepEqual([ed.board.get(t.id).x, ed.board.get(t.id).y], [60, 110]);
+  assert.deepEqual([...ed.selection], [t.id], 'left selected: the handle resizes it');
+  drag(ed, line(120, 30, 120, 330));
+  assert.equal(ed.board.get(i.id).y, 310);
+  assert.deepEqual([...ed.selection], [i.id]);
+  // a press on a stroke starts a lasso, it does not move the stroke
+  drag(ed, line(205, 200, 260, 260));
+  assert.deepEqual(ed.board.get(s.id).pts.slice(0, 2), [200, 200]);
+  assert.equal(ed.selection.size, 0);
+  ed.undo();
+  assert.equal(ed.board.get(i.id).y, 10);
+});
+
+test('the topmost of a picture and a text box over it is grabbed', () => {
+  const i = makeImage({ x: 0, y: 0, w: 100, h: 100, asset: 'a'.repeat(64), z: 1 });
+  const t = makeText({ x: 20, y: 20, text: 'x', size: 20, color: '#000000', w: 40, h: 20, z: 2 });
+  const ed = setup([i, t]);
+  assert.equal(ed.movableAt(30, 30).id, t.id);
+  assert.equal(ed.movableAt(80, 80).id, i.id);
+  assert.equal(ed.movableAt(300, 300), null);
+});
+
+test('with the text tool, a click on a text box edits it, a drag moves it', () => {
+  const t = makeText({ x: 10, y: 10, text: 'x', size: 20, color: '#000000', w: 40, h: 20, z: 1 });
+  const i = makeImage({ x: 100, y: 100, w: 50, h: 50, asset: 'a'.repeat(64), z: 2 });
+  const ed = setup([t, i]);
+  ed.setTool('text');
+  const asked = [];
+  ed.on((k, d) => { if (k === 'edit') asked.push(d); });
+  drag(ed, [[20, 20], [21, 21]]);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].item.id, t.id);
+  assert.equal(ed.board.get(t.id).x, 10, 'a wobble is not a move');
+  drag(ed, line(20, 20, 220, 20));
+  assert.equal(asked.length, 1, 'a drag does not edit');
+  assert.equal(ed.board.get(t.id).x, 210);
+  assert.equal(ed.selection.size, 0, 'nothing is left selected');
+  assert.equal(ed.hidden.size, 0);
+  // a picture moves too; a click on it starts a new text box there
+  drag(ed, line(120, 120, 120, 220));
+  assert.equal(ed.board.get(i.id).y, 200);
+  drag(ed, [[120, 220]]);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].item, undefined);
+  assert.equal(asked[1].x, 120);
+});

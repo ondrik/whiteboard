@@ -18,7 +18,7 @@ no installation, no account; your boards stay in your browser.
 - **Erase** (`E`) whole strokes by brushing over them, or — *partial* — only the parts the
   eraser passes over; three sizes. The eraser leaves text and pictures alone.
 - **Write** (`T`): click to start a text box, click a text box to change it (or double-click
-  it with the lasso). Maths goes between `$…$` (in the line) or `$$…$$` (on its own), in LaTeX:
+  it with the lasso), drag it to move it (a picture too). Maths goes between `$…$` (in the line) or `$$…$$` (on its own), in LaTeX:
   `$\frac{a}{b}$`, `$x_i^2$`, `$\sqrt[3]{x}$`, `$\sum_{k=1}^n$`, `$\int_0^\infty$`, Greek,
   `$\mathbb{R}$`, `$\hat x$`, `$\left( … \right)$`, `pmatrix`, `cases`, `aligned` and
   more; `\$` is a dollar. `Esc`, `Ctrl+Enter` or a click elsewhere finishes. The browser
@@ -29,7 +29,8 @@ no installation, no account; your boards stay in your browser.
   for pointing while presenting. It is not kept.
 - **Select** with the lasso (`S`): draw around strokes (those at least half inside are
   taken; text and pictures by their middle), then drag inside the dashed box to move them, or
-  its corner handle to resize them. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
+  its corner handle to resize them. A text box or a picture needs no lasso: drag it, and it
+  stays selected for its handle. `Delete` deletes them, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
   copy, cut and paste (also into another board), `Ctrl+D` duplicates, `Ctrl+A` selects
   everything. A colour picked while strokes or text are selected recolours them; the arrows
   that replace the widths move the selection to the front or back, or one step forward or

@@ -8,7 +8,7 @@
 // Pure, tested headless.
 
 import * as cam from './camera.js';
-import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId } from './board.js';
+import { Board, makeStroke, makeText, makeImage, makeItem, transformItem, translate, newId, drawOrder } from './board.js';
 import { strokeHitsSweep, eraseStroke, itemInLasso, pointsBBox, inflate, contains, intersects, union } from './geometry.js';
 
 export const PEN_COLORS = ['#1b1f24', '#1f5fbf', '#c62f2f', '#1f7a4d', '#7a4bc2', '#d9730d'];
@@ -20,6 +20,7 @@ const MIN_STEP_PX = 0.75; // closer points than this (on screen) are not kept
 const STREAMLINE = 0.55; // how far a new point moves the stroke toward the pointer
 const HANDLE_PX = 9; // the resize handle's half-size on screen
 const SELECTION_PAD_PX = 5; // the selection's dashed box is this far out
+const DRAG_PX = 4; // a press that moves less than this (on screen) is a click
 export const LASER_FADE_MS = 900; // a laser trail fades this long after the pen is lifted
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -166,12 +167,25 @@ export class Editor {
         this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
         this.#setHidden(new Set(this.selection));
       } else {
-        this.clearSelection();
-        this.gesture = { kind: 'lasso', pts: [wx, wy] };
+        const hit = this.movableAt(e.x, e.y);
+        if (hit) {
+          // a text box or a picture: take it and drag it at once, no lasso needed
+          this.setSelection([hit.id]);
+          this.gesture = { kind: 'move', start: [wx, wy], dx: 0, dy: 0 };
+          this.#setHidden(new Set(this.selection));
+        } else {
+          this.clearSelection();
+          this.gesture = { kind: 'lasso', pts: [wx, wy] };
+        }
       }
     } else if (tool === 'text') {
-      const hit = this.textAt(e.x, e.y);
-      this.emit('edit', hit ? { item: hit } : { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
+      const hit = this.movableAt(e.x, e.y);
+      if (hit) {
+        // a click on a text box edits it, a drag moves it (a picture too)
+        this.gesture = { kind: 'press', item: hit, at: [e.x, e.y], start: [wx, wy] };
+        return;
+      }
+      this.emit('edit', { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
       return;
     } else if (tool === 'laser') {
       this.gesture = { kind: 'laser', trail: { pts: [wx, wy], end: null } };
@@ -195,6 +209,14 @@ export class Editor {
       case 'draw': this.#addPoint(g, e, false); break;
       case 'erase': this.#erase(g.last[0], g.last[1], wx, wy); g.last = [wx, wy]; break;
       case 'lasso': g.pts.push(r2(wx), r2(wy)); break;
+      case 'press':
+        if (Math.hypot(e.x - g.at[0], e.y - g.at[1]) < DRAG_PX) return;
+        // it is a drag: move the item, selected only while it moves
+        this.selection = new Set([g.item.id]);
+        this.gesture = { kind: 'move', start: g.start, dx: wx - g.start[0], dy: wy - g.start[1], only: true };
+        this.#setHidden(new Set(this.selection));
+        this.emit('selection');
+        break;
       case 'move': g.dx = wx - g.start[0]; g.dy = wy - g.start[1]; break;
       case 'scale': {
         const [ax, ay] = g.anchor, [cx, cy] = g.corner;
@@ -213,6 +235,12 @@ export class Editor {
     if (!g) return;
     if (e) this.pointerMove(e);
     this.gesture = null;
+    if (g.kind === 'press') {
+      const item = g.item.kind === 'text' ? this.board.get(g.item.id) : null;
+      const [wx, wy] = g.start;
+      this.emit('edit', item ? { item } : { x: r2(wx), y: r2(wy - this.styles.text.size * 0.65) });
+      return;
+    }
     if (g.kind === 'draw') {
       if (e) this.#addPoint(g, e, false, true);
       if (g.pts.length) this.board.commit([], [makeStroke({ tool: g.tool, color: g.color, size: g.size, pts: g.pts, z: this.board.nextZ() })]);
@@ -223,6 +251,7 @@ export class Editor {
       const items = this.#selected();
       this.#setHidden(new Set(this.editingId ? [this.editingId] : []));
       if (f !== 1 || tx || ty) this.board.commit(items, items.map((it) => transformItem(it, f, tx, ty)));
+      if (g.only) this.selection = new Set();
       this.emit('selection');
     } else if (g.kind === 'laser') {
       g.trail.end = e?.time ?? 0;
@@ -337,6 +366,14 @@ export class Editor {
   }
 
   // ---- text and pictures --------------------------------------------------------
+
+  /** The topmost text box or picture under screen point (x, y), as drawn, if any. */
+  movableAt(x, y) {
+    const [wx, wy] = cam.toWorld(this.camera, x, y);
+    const pad = 4 / this.camera.zoom;
+    const hits = this.board.query([wx - pad, wy - pad, wx + pad, wy + pad]).filter((it) => it.kind !== 'stroke');
+    return drawOrder(hits).reverse().find((it) => contains(inflate(it.bbox, pad), wx, wy)) ?? null;
+  }
 
   /** The topmost text box under screen point (x, y), if any. */
   textAt(x, y) {
