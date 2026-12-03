@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- Content Security Policy (GitHub Pages cannot send it as a header): scripts and styles
-     only from this site, nothing inline, and no network access beyond this site. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+     only from this site, nothing inline, and no network access beyond this site and the relay
+     for shared boards (src/config.js; on this computer, the development relay). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' wss://whiteboard-relay.ondra-lengal.workers.dev ws://localhost:8787 ws://127.0.0.1:8787; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <title>whiteboard</title>
 <meta name="description" content="An infinite whiteboard to write and draw on, in the browser.">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -82,6 +83,7 @@
 </nav>
 
 <div class="float topright">
+  <button id="shareBtn" type="button" class="sharebtn" data-status="off" title="share this board" aria-expanded="false" aria-controls="sharePanel"><span class="sharedot" aria-hidden="true"></span><span id="shareLabel">share</span></button>
   <button id="exportBtn" type="button" title="save the board as an .svg file (Ctrl+S): a picture, with the board kept inside it">save .svg</button>
   <a class="ghlink" href="https://github.com/ondrik/whiteboard" title="source on GitHub">source</a>
   <button id="theme" type="button" class="icon" title="switch light / dark theme" aria-label="switch light / dark theme">◐</button>
@@ -99,6 +101,33 @@
   <button id="zoomIn" type="button" class="icon" title="zoom in (Ctrl+=)" aria-label="zoom in">+</button>
   <button id="zoomFit" type="button" title="show the whole board, or the selection (Shift+1)">fit</button>
 </div>
+
+<section id="sharePanel" class="float panel sharepanel" hidden aria-label="sharing">
+  <div id="shareOff">
+    <p class="note">Anyone with the link can draw on this board with you, live. What goes between you is encrypted in your browsers: the relay that passes it on cannot read it, and keeps nothing.</p>
+    <label class="check"><input id="sharePasswordOn" type="checkbox"> also ask for a password</label>
+    <input id="sharePassword" type="password" placeholder="password (at least 6 characters)" autocomplete="new-password" disabled>
+    <div class="row"><button id="shareStart" type="button" class="primary">share and copy the link</button></div>
+  </div>
+  <div id="shareOn" hidden>
+    <p id="shareStatus" class="note"></p>
+    <ul id="sharePeers" class="peers"></ul>
+    <p id="readOnlyNote" class="note" hidden>You can look and point (with the laser), but not change this board.</p>
+    <div class="row">
+      <span id="editLinkRow"><button id="copyEdit" type="button" title="anyone with this link can change the board">copy link to edit</button></span>
+      <button id="copyView" type="button" title="anyone with this link can look, but not change the board">copy view-only link</button>
+    </div>
+    <p id="sharePwNote" class="note" hidden>The links do not carry the password: tell it to them another way.</p>
+  </div>
+  <label class="field">your name <input id="myName" type="text" maxlength="60" autocomplete="nickname"></label>
+  <div class="row" id="shareStopRow"><button id="shareStop" type="button" class="danger">stop sharing here</button></div>
+</section>
+
+<dialog id="pwDialog" class="dialog" aria-label="password">
+  <p>This board is shared with a password.</p>
+  <input id="pwInput" type="password" placeholder="password" autocomplete="current-password">
+  <div class="row"><button id="pwCancel" type="button">cancel</button><button id="pwOpen" type="button" class="primary">open</button></div>
+</dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
 </body>

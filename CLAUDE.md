@@ -9,8 +9,10 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - **No runtime dependencies. No CDN. No build step.** `index.html` loads native ES modules
   from `src/`; Pages serves exactly those files.
 - **No server.** Boards are kept in the browser (IndexedDB, `src/store.js`). Saving to GitHub
-  (milestone 2) and live sharing (milestone 3) must keep it so: a relay may only be as small
-  and stateless as meditor's `worker/relay.js`.
+  (milestone 2) must keep it so. Live sharing goes through `worker/relay.js` (a Cloudflare
+  Worker, a Durable Object per board) that only passes encrypted frames on: it must stay
+  that small, keep nothing and read nothing. `worker/dev-relay.mjs` is the same for
+  localhost (no dependencies).
 - `node --test tests/*.test.js` must pass with **zero `node_modules`**.
 - **Only `ui.js`, `render.js` (the canvas it is given) and `textlayer.js` (measuring text
   boxes) touch the DOM; only `store.js` touches IndexedDB.** Geometry, the camera, the board
@@ -60,6 +62,22 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - The board itself is always paper-coloured; the theme changes only the controls.
 
+## Sharing
+
+- A shared board's secrets are in the link's `#fragment` (`nav.js`): the AES-GCM `key` (or
+  `pw=<check>`, and a key from the password by PBKDF2, salted with the board id), the ECDSA
+  P-256 public key `pub`, and in an edit link its private part `edit`. Opening a link keeps
+  them with the board (`meta.share`) and takes them out of the address.
+- Every frame is encrypted (`session.js`); those that change the board are signed, and
+  peers take changes only from signed frames, so a view link cannot edit. Big frames go in
+  pieces under the relay's 1 MiB limit.
+- Merging (`sync.js`): last writer wins per item, by Lamport stamps `[counter, peer]`;
+  deletions are kept as tombstones (`{id, v, del: true}` rows in `items`). Remote changes
+  come in through `Board.applyRemote`, outside the undo history.
+- Tabs of the same browser sync over a BroadcastChannel (`net.js`), shared or not.
+- Pictures are asked for by hash (`need` / `asset`) and checked against it.
+- Pointers and laser trails are "awareness": sent, never kept.
+
 ## Hosting
 
 For now `https://ondrik.github.io/whiteboard/`, published from `ondrik/whiteboard` by
@@ -81,7 +99,8 @@ merge a pull request. Merging deploys the site.
    Then: partial eraser, text with LaTeX maths, pictures, resize handle, laser pointer.
 2. **Saving to GitHub**, as in meditor: open/commit a board's .svg in a repository, with
    meditor's GitHub App sign-in and conflict handling.
-3. **Live sharing:** peer to peer (WebRTC) with a small signalling relay; "anyone with the
+3. **Live sharing (done):** an end-to-end encrypted relay rather than WebRTC (no STUN/TURN,
+   works behind any NAT; the relay sees only ciphertext); "anyone with the
    link can edit" by default, with optional password (encrypted sync) and read-only links
    (signed changes).
 Later: shapes, PDF/PNG export, touch and Apple Pencil, removing pictures no board uses.

@@ -107,8 +107,10 @@ export class Board {
     /** @type {{before: Item[], after: Item[], group?: string}[]} */
     this.undoStack = [];
     this.redoStack = [];
-    /** @type {Set<(change: {removed: Item[], added: Item[]}) => void>} */
+    /** @type {Set<(change: {removed: Item[], added: Item[], remote: boolean}) => void>} */
     this.listeners = new Set();
+    /** a board seen through a view link: nothing can change it from here */
+    this.readOnly = false;
     for (const it of items) this.#put(it);
   }
 
@@ -136,10 +138,22 @@ export class Board {
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
   /**
+   * Changes from another browser: applied as they are, outside the history (undo undoes
+   * only what was done here). @param {string[]} removeIds @param {Item[]} add
+   */
+  applyRemote(removeIds, add) {
+    const removed = removeIds.map((id) => this.items.get(id)).filter(Boolean);
+    const replaced = add.map((it) => this.items.get(it.id)).filter(Boolean);
+    if (!removed.length && !add.length) return;
+    this.#apply([...removed, ...replaced], add, true);
+  }
+
+  /**
    * Replace the items `remove` (items or ids) by `add`, as one step of the history (or as part
-   * of the last step, when both carry the same `group`).
+   * of the last step, when both carry the same `group`). Nothing, if the board is read-only.
    */
   commit(remove, add, group = undefined) {
+    if (this.readOnly) return;
     const before = remove.map((r) => this.items.get(typeof r === 'string' ? r : r.id)).filter(Boolean);
     if (!before.length && !add.length) return;
     this.#apply(before, add);
@@ -160,6 +174,7 @@ export class Board {
   get canRedo() { return this.redoStack.length > 0; }
 
   undo() {
+    if (this.readOnly) return false;
     const op = this.undoStack.pop();
     if (!op) return false;
     this.#apply(op.after, op.before);
@@ -168,6 +183,7 @@ export class Board {
   }
 
   redo() {
+    if (this.readOnly) return false;
     const op = this.redoStack.pop();
     if (!op) return false;
     this.#apply(op.before, op.after);
@@ -181,10 +197,10 @@ export class Board {
     if (it.z > this.maxZ) this.maxZ = it.z;
   }
 
-  #apply(removed, added) {
+  #apply(removed, added, remote = false) {
     for (const it of removed) { this.items.delete(it.id); this.index.remove(it.id); }
     for (const it of added) this.#put(it);
-    for (const fn of this.listeners) fn({ removed, added });
+    for (const fn of this.listeners) fn({ removed, added, remote });
   }
 }
 
