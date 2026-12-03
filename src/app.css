@@ -276,6 +276,39 @@ button.mode { padding: 3px 8px; }
 .boardlist button.danger:hover { opacity: 1; color: var(--bad); }
 .note { margin: 0; color: var(--ink-faint); font-size: 12px; }
 
+/* ---- sharing ---------------------------------------------------------------- */
+
+.sharebtn { gap: 6px; }
+.sharedot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-faint); opacity: 0.5; }
+.sharebtn[data-status="open"] .sharedot { background: #2f9e44; opacity: 1; }
+.sharebtn[data-status="connecting"] .sharedot { background: #e8a317; opacity: 1; }
+.sharebtn[data-status="offline"] .sharedot,
+.sharebtn[data-status="locked"] .sharedot { background: var(--bad); opacity: 1; }
+.sharepanel { left: auto; right: 12px; width: 320px; }
+#shareOff, #shareOn { display: flex; flex-direction: column; gap: 8px; }
+.sharepanel input[type="text"], .sharepanel input[type="password"], .dialog input { min-height: 30px; padding: 0 8px; }
+.sharepanel .check { display: flex; gap: 6px; align-items: center; }
+.sharepanel .field { display: flex; flex-direction: column; gap: 4px; color: var(--ink-soft); font-size: 12px; }
+.sharepanel button.primary, .dialog button.primary { background: var(--accent); color: var(--plate); border-color: var(--accent); }
+.sharepanel button.danger { color: var(--bad); }
+.peers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.peers li { display: flex; align-items: center; gap: 6px; }
+.peerdot { width: 10px; height: 10px; border-radius: 50%; }
+.dialog {
+  border: 1px solid var(--rule-soft); border-radius: 10px;
+  background: var(--plate); color: var(--ink);
+  box-shadow: var(--shadow);
+  display: none; flex-direction: column; gap: 10px;
+  min-width: 280px;
+}
+.dialog[open] { display: flex; }
+.dialog p { margin: 0; }
+.dialog .row { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* someone who may only look: the hand and the laser are left */
+body.readonly .toolbar > :not(:first-child),
+body.readonly .toolbar > :first-child > :not([data-tool="pan"]):not([data-tool="laser"]) { display: none; }
+
 .toast {
   position: fixed;
   z-index: 3;
@@ -290,7 +323,7 @@ button.mode { padding: 3px 8px; }
 }
 
 /* narrow windows: the toolbar goes to the bottom, the rest stays out of its way */
-@media (max-width: 900px) {
+@media (max-width: 1300px) {
   .toolbar { top: auto; bottom: 60px; }
   #boardName { width: 9em; }
   .topright .ghlink { display: none; }

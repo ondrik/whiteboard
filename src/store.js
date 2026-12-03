@@ -10,7 +10,12 @@
 const DB = 'whiteboard';
 const VERSION = 2;
 
-/** @typedef {{id: string, name: string, created: number, updated: number, camera?: {x: number, y: number, zoom: number}, background?: string}} BoardMeta */
+/**
+ * @typedef {{id: string, name: string, created: number, updated: number,
+ *   camera?: {x: number, y: number, zoom: number}, background?: string, nameV?: [number, string],
+ *   share?: {key?: string, pwKey?: string, password?: boolean, check?: string, pub: string, d?: string}}} BoardMeta
+ *   `share`: the board is shared: its keys (key: in the link; pwKey: derived from the password)
+ */
 
 let dbPromise = null;
 function db() {
@@ -53,7 +58,10 @@ export async function getBoard(id) {
   return result(tx.objectStore('boards').get(id));
 }
 
-/** A board's items, as stored (plain records). */
+/**
+ * A board's items as stored: plain records with their version stamp `v` (sync.js), and the
+ * deletions a shared board remembers ({id, v, del: true}).
+ */
 export async function loadItems(id) {
   const tx = (await db()).transaction('items');
   const rows = await result(tx.objectStore('items').getAll(itemsOf(id)));
@@ -68,14 +76,15 @@ export async function putBoard(meta) {
 }
 
 /**
- * Save a change: the board's record, the items to remove (ids) and those to put.
+ * Save a change: the board's record, the items to remove (ids), and the records to put
+ * (items with their versions, and the deletions a shared board remembers).
  * @param {BoardMeta} meta
  */
-export async function saveChange(meta, removedIds, added) {
+export async function saveChange(meta, removedIds, records) {
   const tx = (await db()).transaction(['boards', 'items'], 'readwrite');
   const items = tx.objectStore('items');
   for (const id of removedIds) items.delete([meta.id, id]);
-  for (const it of added) items.put({ ...it, b: meta.id });
+  for (const r of records) items.put({ ...r, b: meta.id });
   tx.objectStore('boards').put(meta);
   return done(tx);
 }

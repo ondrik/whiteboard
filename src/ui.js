@@ -7,7 +7,12 @@ import { Renderer } from './render.js';
 import { TextMeasure } from './textlayer.js';
 import { toSVG, fromSVG, BACKGROUNDS, IMAGE_TYPES } from './svgfile.js';
 import { toScreen, toWorld } from './camera.js';
-import { boardFromHash, hashFor, fileName } from './nav.js';
+import { boardFromHash, parseHash, hashFor, shareHash, fileName } from './nav.js';
+import { Replica, cmp } from './sync.js';
+import { Session } from './session.js';
+import { RelayTransport, TabTransport, both } from './net.js';
+import { relayFor } from './config.js';
+import { newSecrets, linkKey, passwordKey, passwordCheck, exportKey, signingKey, verifyingKey } from './crypto.js';
 import { fit } from './camera.js';
 import * as store from './store.js';
 
@@ -25,6 +30,19 @@ const dirty = new Map();
 let saveTimer = 0, viewTimer = 0, toastTimer = 0;
 let unhook = null;
 let opening = Promise.resolve();
+
+// ---- sharing state ----
+/** this page's name in version stamps and among the peers: new for every page load */
+const PEER = newId();
+const NAME = 'whiteboard:name';
+/** @type {Replica} */ let replica = new Replica(PEER);
+/** @type {Session | null} */ let session = null;
+/** @type {RelayTransport | null} */ let relay = null;
+let transport = null;
+/** the others on this board: where their pointer is, in what colour */
+const peerViews = new Map();
+/** their laser trails, by `${peer}/${trail}` (the trails themselves are in editor.lasers) */
+const remoteTrails = new Map();
 
 // ---- theme --------------------------------------------------------------------
 
@@ -80,12 +98,17 @@ function saveFailed(err) {
 async function flush() {
   clearTimeout(saveTimer);
   if (!meta || !dirty.size) return;
-  const removed = [], added = [];
-  for (const [id, it] of dirty) (it ? added.push(plain(it)) : removed.push(id));
+  const removed = [], records = [];
+  for (const [id, it] of dirty) {
+    if (it) records.push({ ...plain(it), v: replica.version(id) ?? [0, ''] });
+    // a shared board remembers what was deleted, so that an old copy cannot bring it back
+    else if (meta.share && replica.tombs.has(id)) records.push({ id, del: true, v: replica.tombs.get(id) });
+    else removed.push(id);
+  }
   dirty.clear();
   meta.updated = Date.now();
   meta.camera = { ...editor.camera };
-  try { await store.saveChange({ ...meta }, removed, added); } catch (err) { saveFailed(err); }
+  try { await store.saveChange({ ...meta }, removed, records); } catch (err) { saveFailed(err); }
 }
 
 // ---- boards -------------------------------------------------------------------
@@ -103,16 +126,24 @@ async function openBoard(id) {
   let m = await store.getBoard(id);
   if (!m) { m = newMeta(id); await store.putBoard(m); }
   const items = [];
+  const versions = new Map(), tombs = new Map();
+  const stamp = (v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && typeof v[1] === 'string';
   for (const r of await store.loadItems(id)) {
-    try { items.push(makeItem(r)); } catch { /* a record this version cannot read */ }
+    if (r.del) { if (stamp(r.v)) tombs.set(r.id, r.v); continue; }
+    try { items.push(makeItem(r)); if (stamp(r.v)) versions.set(r.id, r.v); } catch { /* a record this version cannot read */ }
   }
   const board = new Board(items);
   unhook?.();
   dirty.clear();
+  disconnect();
   meta = m;
+  replica = new Replica(PEER, { versions, tombs });
+  if (m.nameV) replica.see(m.nameV);
   unhook = board.onChange((change) => {
     const box = changeBounds(change);
     if (box) renderer.invalidate(box);
+    if (!change.remote) session?.changed(replica.local(change));
+    else fetchMissing(change.added);
     for (const it of change.removed) dirty.set(it.id, null);
     for (const it of change.added) dirty.set(it.id, it);
     scheduleSave();
@@ -124,6 +155,7 @@ async function openBoard(id) {
   localStorage.setItem(LAST, id);
   showMeta();
   if (!$('boardsPanel').hidden) await fillBoardList();
+  await connect();
 }
 
 function showMeta() {
@@ -134,6 +166,8 @@ function showMeta() {
 
 /** Open the board the address names, or the last one, or a new one. */
 async function openFromHash() {
+  const link = parseHash(location.hash);
+  if (link?.share) { await joinFromLink(link.id, link.share); return; }
   let id = boardFromHash(location.hash);
   if (!id) {
     const last = localStorage.getItem(LAST);
@@ -202,9 +236,301 @@ function rename() {
   $('boardName').value = name;
   if (name === meta.name) return;
   meta.name = name;
+  meta.nameV = replica.tick();
   meta.updated = Date.now();
   document.title = `${name} — whiteboard`;
   store.putBoard({ ...meta }).catch(saveFailed);
+  session?.renamed();
+}
+
+// ---- sharing ------------------------------------------------------------------
+
+const myName = () => localStorage.getItem(NAME) || 'Guest';
+
+/** A colour for a peer, from its id. */
+function colorFor(peer) {
+  let h = 0;
+  for (const ch of peer) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360} 70% 42%)`;
+}
+
+const readOnly = () => !!(meta?.share && !meta.share.d);
+
+/** Connect this board: to the other tabs always, to the relay when it is shared. */
+async function connect() {
+  disconnect();
+  const m = meta;
+  const keys = {};
+  if (m.share) {
+    try {
+      const raw = m.share.key ?? m.share.pwKey;
+      if (!raw) { askPassword(); updateShare(); return; }
+      keys.key = await linkKey(raw);
+      keys.verifier = await verifyingKey(m.share.pub);
+      keys.signer = m.share.d ? await signingKey(m.share.d, m.share.pub) : null;
+    } catch (err) {
+      console.error(err);
+      toast('The keys of this shared board are damaged: open its link again.', 8000);
+      return;
+    }
+  }
+  if (meta !== m) return; // another board was opened meanwhile
+  editor.board.readOnly = readOnly();
+  applyReadOnly();
+  const tab = new TabTransport(`whiteboard:${m.id}`);
+  relay = m.share ? new RelayTransport(`${relayFor(location)}/room/${m.id}`) : null;
+  transport = both(tab, relay);
+  const s = new Session({
+    peer: PEER, name: myName(), transport, ...keys,
+    snapshot: () => replica.snapshot(editor.board.all()),
+    apply: (entries) => { const { removed, added } = replica.remote(entries); editor.board.applyRemote(removed, added); },
+    title: () => [meta.name, meta.nameV ?? [0, '']],
+    onTitle: takeTitle,
+    getAsset: async (id) => {
+      const b = await store.getAsset(id);
+      return b ? { type: b.type, bytes: new Uint8Array(await b.arrayBuffer()) } : null;
+    },
+    putAsset: async (id, type, bytes) => {
+      await store.putAsset({ id, blob: new Blob([bytes], { type }) });
+      renderer.forgetBitmap(id);
+    },
+    onPeers: () => { prunePeers(); updateShare(); },
+    onAwareness,
+    onTrouble: (what) => {
+      if (what !== 'unreadable') { console.warn('sharing:', what); return; }
+      if (m.share?.password) {
+        delete m.share.pwKey;
+        store.putBoard({ ...m }).catch(saveFailed);
+        toast('That password does not open this board.', 6000);
+        connect();
+      } else toast('The others\' messages cannot be read here: is the link complete?', 8000);
+    },
+  });
+  session = s;
+  if (relay) {
+    relay.onopen = () => s.start();
+    relay.onstatus = updateShare;
+  }
+  s.start();
+  updateShare();
+}
+
+function disconnect() {
+  const s = session, t = transport;
+  session = null; transport = null; relay = null;
+  if (s) s.close().finally(() => t?.close()); else t?.close();
+  peerViews.clear();
+  for (const tr of remoteTrails.values()) tr.end ??= performance.now();
+  remoteTrails.clear();
+  renderer.peers = peerViews;
+  updateShare();
+}
+
+/** A share link was opened: keep its keys with the board (not in the address), and open it. */
+async function joinFromLink(id, share) {
+  let m = await store.getBoard(id);
+  if (!m) m = { ...newMeta(id, 'Shared board'), nameV: [0, ''] };
+  const same = m.share?.pub === share.pub;
+  m.share = {
+    pub: share.pub, password: share.password,
+    ...(share.key ? { key: share.key } : {}),
+    ...(share.check ? { check: share.check } : {}),
+    // an edit link may edit; a view link does not take that away from an edit link opened before
+    ...(share.edit ? { d: share.edit } : same && m.share.d ? { d: m.share.d } : {}),
+    ...(same && m.share.pwKey ? { pwKey: m.share.pwKey } : {}),
+  };
+  await store.putBoard(m);
+  history.replaceState(null, '', hashFor(id));
+  if (meta?.id === id) { meta.share = m.share; await connect(); return; }
+  await openBoard(id);
+}
+
+function askPassword() {
+  const d = $('pwDialog');
+  $('pwInput').value = '';
+  if (!d.open) d.showModal();
+  $('pwInput').focus();
+}
+
+async function submitPassword() {
+  const pw = $('pwInput').value;
+  if (!pw || !meta?.share) return;
+  $('pwOpen').disabled = true;
+  try {
+    const key = await exportKey(await passwordKey(pw, meta.id));
+    if (meta.share.check && (await passwordCheck(key)) !== meta.share.check) {
+      toast('That is not the password of this board.', 5000);
+      $('pwInput').select();
+      return;
+    }
+    meta.share.pwKey = key;
+  } finally { $('pwOpen').disabled = false; }
+  $('pwDialog').close();
+  await store.putBoard({ ...meta });
+  connect();
+}
+
+async function startSharing() {
+  if (!meta || meta.share) return;
+  const usePassword = $('sharePasswordOn').checked;
+  const pw = $('sharePassword').value;
+  if (usePassword && pw.length < 6) { toast('A password needs at least 6 characters.'); $('sharePassword').focus(); return; }
+  await flush();
+  const s = await newSecrets();
+  meta.share = { pub: s.pub, d: s.d, password: usePassword };
+  if (usePassword) {
+    meta.share.pwKey = await exportKey(await passwordKey(pw, meta.id));
+    meta.share.check = await passwordCheck(meta.share.pwKey);
+  }
+  else meta.share.key = s.key;
+  // this board's name wins over "Shared board" in the browsers that join
+  meta.nameV = replica.tick();
+  await store.putBoard({ ...meta });
+  $('sharePassword').value = '';
+  await connect();
+  copyLink(true);
+}
+
+async function stopSharing() {
+  if (!meta?.share) return;
+  const viewer = readOnly();
+  const q = viewer
+    ? 'Leave this board? Its copy stays in this browser, but no longer changes with the others.'
+    : 'Stop sharing in this browser? Its copy stays here; the others keep theirs, and can go on with the link they have.';
+  if (!confirm(q)) return;
+  delete meta.share;
+  editor.board.readOnly = false;
+  await store.putBoard({ ...meta });
+  await connect();
+}
+
+function shareLink(edit) {
+  return location.origin + location.pathname + shareHash(meta.id, { ...meta.share, key: meta.share.key, d: meta.share.d }, edit);
+}
+
+async function copyLink(edit) {
+  const link = shareLink(edit);
+  try {
+    await navigator.clipboard.writeText(link);
+    toast(edit ? 'The link to edit is copied: anyone with it can change the board.' : 'The view-only link is copied.');
+  } catch {
+    prompt('Copy the link:', link);
+  }
+}
+
+function takeTitle([name, v]) {
+  if (!meta || cmp(v, meta.nameV ?? [0, '']) <= 0) return;
+  meta.name = name;
+  meta.nameV = v;
+  replica.see(v);
+  store.putBoard({ ...meta }).catch(saveFailed);
+  showMeta();
+}
+
+/** Ask the others for the pictures among `items` this browser does not have. */
+async function fetchMissing(items) {
+  const want = [];
+  for (const it of items) if (it.kind === 'image' && !(await store.getAsset(it.asset))) want.push(it.asset);
+  if (want.length) session?.want(want);
+}
+
+// what the others point at
+const r2 = (v) => Math.round(v * 100) / 100;
+const point = (c) => Array.isArray(c) && c.length === 2 && c.every((v) => typeof v === 'number' && Number.isFinite(v));
+
+function onAwareness(peer, aw) {
+  if (!aw || typeof aw !== 'object') return;
+  const v = peerViews.get(peer) ?? { color: colorFor(peer) };
+  v.name = session?.peers.get(peer)?.name || 'Guest';
+  v.cursor = point(aw.c) ? aw.c : null;
+  peerViews.set(peer, v);
+  const l = aw.l;
+  if (l && typeof l.id === 'string' && Array.isArray(l.p) && l.p.length <= 40000 && l.p.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+    const key = `${peer}/${l.id.slice(0, 20)}`;
+    let t = remoteTrails.get(key);
+    if (!t) { t = { pts: [], end: null, color: v.color }; remoteTrails.set(key, t); editor.lasers.push(t); }
+    t.pts = l.p;
+    if (l.end) { t.end = performance.now(); remoteTrails.delete(key); }
+  }
+  renderer.peers = peerViews;
+  renderer.request();
+}
+
+/** Forget the pointers and trails of those who have gone. */
+function prunePeers() {
+  const here = session?.peers ?? new Map();
+  for (const id of peerViews.keys()) if (!here.has(id)) peerViews.delete(id);
+  for (const [key, t] of remoteTrails) if (!here.has(key.split('/')[0])) { t.end ??= performance.now(); remoteTrails.delete(key); }
+  renderer.request();
+}
+
+let lastAware = 0, awareTimer = 0, myTrail = null;
+const trailIds = new WeakMap();
+/** Tell the others where this pointer is (at most 20 times a second), and the laser. */
+function sendAwareness(force = false) {
+  if (!session || !session.peers.size) return;
+  const now = performance.now();
+  clearTimeout(awareTimer);
+  if (!force && now - lastAware < 50) { awareTimer = setTimeout(() => sendAwareness(true), 50); return; }
+  lastAware = now;
+  const aw = { c: editor.pointer ? editor.pointer.map(r2) : null };
+  const g = editor.gesture;
+  if (g?.kind === 'laser') {
+    if (!trailIds.has(g.trail)) trailIds.set(g.trail, newId(8));
+    myTrail = g.trail;
+    aw.l = { id: trailIds.get(g.trail), p: g.trail.pts };
+  } else if (myTrail) {
+    aw.l = { id: trailIds.get(myTrail), p: myTrail.pts, end: true };
+    myTrail = null;
+  }
+  session.aware(aw);
+}
+
+/** The toolbar of someone who may only look: the hand and the laser. */
+function applyReadOnly() {
+  const ro = readOnly();
+  document.body.classList.toggle('readonly', ro);
+  if (ro && !['pan', 'laser'].includes(editor.tool)) editor.setTool('pan');
+  $('boardName').readOnly = ro;
+}
+
+function updateShare() {
+  const btn = $('shareBtn');
+  if (!btn || !meta) return;
+  const shared = !!meta.share;
+  const others = session ? [...session.peers.values()] : [];
+  const status = !shared ? 'off' : !session ? 'locked' : relay?.status ?? 'connecting';
+  btn.dataset.status = status;
+  $('shareLabel').textContent = !shared ? 'share' : status === 'locked' ? 'locked' : readOnly() ? `view only${others.length ? ` · ${others.length + 1}` : ''}` : `shared${others.length ? ` · ${others.length + 1}` : ''}`;
+  btn.title = !shared ? 'share this board' : { open: 'shared: connected', connecting: 'shared: connecting…', offline: 'shared: cannot reach the relay; trying again', locked: 'shared: needs the password' }[status] ?? '';
+  $('shareOff').hidden = shared;
+  $('shareOn').hidden = !shared;
+  if (!shared) return;
+  $('shareStatus').textContent = {
+    open: others.length ? 'Connected. Here now:' : 'Connected. No one else is here now.',
+    connecting: 'Connecting…',
+    offline: 'Cannot reach the relay; trying again. What you draw is kept, and goes out when it is back.',
+    locked: 'This board needs its password.',
+  }[status] ?? '';
+  const list = $('sharePeers');
+  list.replaceChildren(...(status === 'open' ? [[PEER, { name: `${myName()} (you)` }], ...(session?.peers ?? [])] : []).map(([id, p]) => {
+    const li = document.createElement('li');
+    const dot = document.createElement('span');
+    dot.className = 'peerdot';
+    dot.style.background = colorFor(id);
+    li.append(dot, document.createTextNode(p.name || 'Guest'));
+    return li;
+  }));
+  $('editLinkRow').hidden = readOnly();
+  $('sharePwNote').hidden = !meta.share.password;
+  $('shareStop').textContent = readOnly() ? 'leave this board' : 'stop sharing here';
+  $('readOnlyNote').hidden = !readOnly();
+}
+
+function toggleShare(show = $('sharePanel').hidden) {
+  $('sharePanel').hidden = !show;
+  $('shareBtn').setAttribute('aria-expanded', String(show));
+  if (show) { $('myName').value = myName(); updateShare(); }
 }
 
 // ---- files --------------------------------------------------------------------
@@ -416,6 +742,7 @@ function placeEditor() {
 /** Write a text box: an existing one ({item}) or a new one at world point ({x, y}). */
 function startEdit({ item = null, x, y }) {
   finishEdit();
+  if (readOnly()) return;
   const style = editor.styles.text;
   const ta = document.createElement('textarea');
   ta.className = 'texteditor';
@@ -533,6 +860,7 @@ function wireCanvas(canvas) {
     if (active !== null) return;
     e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
     toggleBoards(false);
+    toggleShare(false);
     document.activeElement?.blur?.();
     active = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
@@ -544,6 +872,7 @@ function wireCanvas(canvas) {
     if (active !== null && e.pointerId !== active) return;
     const events = active !== null && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ce of events.length ? events : [e]) editor.pointerMove(pointerInput(ce, e));
+    sendAwareness();
     if (active === null && editor.tool === 'lasso') {
       const box = editor.selectionBox();
       const [wx, wy] = editor.pointer;
@@ -556,12 +885,13 @@ function wireCanvas(canvas) {
     active = null;
     if (e.type === 'pointercancel') editor.pointerCancel();
     else editor.pointerUp(pointerInput(e));
+    sendAwareness(true);
     updateCursor();
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => {
-    if (active === null) { editor.pointer = null; renderer.request(); }
+    if (active === null) { editor.pointer = null; renderer.request(); sendAwareness(true); }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('dblclick', (e) => {
@@ -624,9 +954,9 @@ function onKeyDown(e) {
   }
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
-  if (e.key === 'Escape') { toggleBoards(false); return act(() => editor.clearSelection()); }
+  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); return act(() => editor.clearSelection()); }
   const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', k: 'laser' };
-  if (tools[k] && !e.shiftKey) act(() => editor.setTool(tools[k]));
+  if (tools[k] && !e.shiftKey && !(readOnly() && !['pan', 'laser'].includes(tools[k]))) act(() => editor.setTool(tools[k]));
 }
 
 function onKeyUp(e) {
@@ -692,6 +1022,27 @@ export function start() {
     renderer.request();
     if (meta) { meta.background = e.target.value; store.putBoard({ ...meta }).catch(saveFailed); }
   });
+
+  $('shareBtn').addEventListener('click', () => toggleShare());
+  $('shareStart').addEventListener('click', startSharing);
+  $('sharePasswordOn').addEventListener('change', (e) => { $('sharePassword').disabled = !e.target.checked; if (e.target.checked) $('sharePassword').focus(); });
+  $('copyEdit').addEventListener('click', () => copyLink(true));
+  $('copyView').addEventListener('click', () => copyLink(false));
+  $('shareStop').addEventListener('click', stopSharing);
+  $('myName').addEventListener('change', (e) => {
+    const name = e.target.value.trim().slice(0, 60);
+    if (name) localStorage.setItem(NAME, name); else localStorage.removeItem(NAME);
+    session?.setName(myName());
+    updateShare();
+  });
+  $('pwOpen').addEventListener('click', submitPassword);
+  $('pwInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitPassword(); } });
+  $('pwCancel').addEventListener('click', () => $('pwDialog').close());
+  if (!localStorage.getItem(NAME)) localStorage.setItem(NAME, `Guest ${100 + Math.floor(Math.random() * 900)}`);
+  // still here (and where), every few seconds; and forget those who are not
+  setInterval(() => { if (session) { session.tick(); sendAwareness(true); } }, 10000);
+  addEventListener('online', () => relay?.retryNow());
+  addEventListener('pagehide', () => { session?.close(); });
 
   addEventListener('hashchange', navigate);
   addEventListener('pagehide', () => { finishEdit(); flush(); });

@@ -41,6 +41,14 @@ no installation, no account; your boards stay in your browser.
   the selection.
 - **Undo** `Ctrl+Z`, **redo** `Ctrl+Shift+Z` or `Ctrl+Y`.
 - **Paper**: plain, dots, grid or lines (bottom right).
+- **Share** (top right): *share and copy the link* gives a link; whoever opens it draws on
+  the same board with you, live, and sees where your pointer and your laser are. *Copy
+  view-only link* gives one that can only look (and point with the laser). With *also ask for
+  a password*, the links do not carry the key: they need the password, told another way.
+  Each browser keeps its own copy, so a board can be drawn on offline and catches up when
+  it is back. What passes between you is end-to-end encrypted: the relay that passes it on
+  ([`worker/relay.js`](worker/relay.js), a Cloudflare Worker) cannot read it and keeps
+  nothing — a board is only where its people's browsers are.
 - **Boards** (☰): every board is kept in this browser and saved as you draw; rename one by
   clicking its name. *save .svg* (`Ctrl+S`) downloads the board as an SVG picture — it shows
   in any browser and on GitHub — with the board itself (pictures included) kept inside it, so
@@ -51,8 +59,7 @@ It installs as an app (the browser's *install* button) and then starts without a
 ## Coming
 
 Saving boards to a GitHub repository (as [meditor](https://github.com/meditor-app/meditor-app.github.io)
-does for Markdown), then live sharing with a link (anyone with the link can edit, or only
-those with a password, or read-only links).
+does for Markdown).
 
 ## Licence
 
@@ -65,6 +72,10 @@ No dependencies and no build: `index.html` loads the ES modules in `src/` as the
 ```sh
 python3 -m http.server 8000     # then open http://localhost:8000/
 node --test tests/*.test.js      # the tests (Node 20 or later)
+node worker/dev-relay.mjs        # a relay for sharing on localhost (the page uses it there)
 ```
+
+The relay is deployed with `cd worker && npx wrangler deploy` (Cloudflare's free plan is
+enough: one Durable Object per shared board, hibernating while no one draws).
 
 See [CLAUDE.md](CLAUDE.md) for the rules the code keeps.

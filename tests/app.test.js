@@ -29,13 +29,14 @@ test('Pages publishes everything the page refers to', () => {
   for (const f of ['index.html', 'manifest.webmanifest', 'sw.js', 'icons', 'src']) assert.match(wf, new RegExp(`cp -r .*\\b${f.replace('.', '\\.')}\\b`));
 });
 
-test('the Content Security Policy allows nothing inline and no other site', () => {
+test('the Content Security Policy allows nothing inline and no other site than the relay', async () => {
   const html = read('index.html');
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   const dir = Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
   assert.deepEqual(dir['script-src'], ["'self'"]);
   assert.deepEqual(dir['style-src'], ["'self'"]);
-  assert.deepEqual(dir['connect-src'], ["'self'"]);
+  const { RELAY, DEV_RELAY } = await import('../src/config.js');
+  assert.deepEqual(dir['connect-src'], ["'self'", RELAY, DEV_RELAY, DEV_RELAY.replace('localhost', '127.0.0.1')]);
   assert.deepEqual(dir['object-src'], ["'none'"]);
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, 'no inline script');
   assert.doesNotMatch(html, /<style\b/, 'no inline stylesheet');

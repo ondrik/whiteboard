@@ -19,7 +19,7 @@
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
-import { PAPER, HIGHLIGHT_OPACITY, textXHTML, MATH_FONT } from './svgfile.js';
+import { PAPER, HIGHLIGHT_OPACITY, textXHTML, MATH_FONT, TEXT_FONT } from './svgfile.js';
 import { drawOrder } from './board.js';
 import { LASER_FADE_MS } from './editor.js';
 
@@ -115,6 +115,13 @@ export class Renderer {
       })
       .catch(() => { b.state = 'missing'; });
     return null;
+  }
+
+  /** A picture that has just arrived (from another browser): load it again where it is used. */
+  forgetBitmap(id) {
+    if (this.bitmaps.get(id)?.state === 'ready') return;
+    this.bitmaps.delete(id);
+    for (const it of this.editor.board.items.values()) if (it.kind === 'image' && it.asset === id) this.invalidate(it.bbox);
   }
 
   /** A picture just made: no need to load it. */
@@ -384,6 +391,37 @@ export class Renderer {
       ctx.strokeRect(x - h * 0.6, y - h * 0.6, h * 1.2, h * 1.2);
     }
     this.#drawLasers(live.lasers, zoom);
+    this.#drawPeers(zoom);
+  }
+
+  /** Where the others point: an arrow in their colour, with their name. */
+  #drawPeers(zoom) {
+    if (!this.peers?.size) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.font = `${12 / zoom}px ${TEXT_FONT}`;
+    ctx.textBaseline = 'top';
+    for (const v of this.peers.values()) {
+      if (!v.cursor) continue;
+      const [x, y] = v.cursor, u = 1 / zoom;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + 16 * u);
+      ctx.lineTo(x + 4.5 * u, y + 12 * u);
+      ctx.lineTo(x + 11 * u, y + 12 * u);
+      ctx.closePath();
+      ctx.fillStyle = v.color;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5 * u;
+      ctx.stroke();
+      const name = (v.name || 'Guest').slice(0, 40);
+      const w = ctx.measureText(name).width;
+      ctx.fillRect(x + 10 * u, y + 16 * u, w + 8 * u, 17 * u);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(name, x + 14 * u, y + 18.5 * u);
+    }
+    ctx.restore();
   }
 
   /** The laser: a red line with a glow, fading once the pen is lifted. */

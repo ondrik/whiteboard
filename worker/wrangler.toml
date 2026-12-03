@@ -1,0 +1,22 @@
+# The relay for whiteboard's shared boards (see relay.js). Deploy from this directory:
+#
+#   npx wrangler login
+#   npx wrangler deploy
+#
+# It runs on the Workers Free plan: Durable Objects stored in SQLite are part of it.
+name = "whiteboard-relay"
+main = "relay.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+# Pages allowed to connect, comma-separated.
+ALLOWED_ORIGINS = "https://ondrik.github.io,http://localhost:8000,http://127.0.0.1:8000"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
