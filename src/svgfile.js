@@ -9,7 +9,7 @@
 // Pure, tested headless.
 
 import { strokeRuns, union, inflate, TOOLS } from './geometry.js';
-import { makeStroke, makeText, makeImage, makeItem, plain, drawOrder } from './board.js';
+import { makeStroke, makeText, textRoom, makeImage, makeItem, plain, drawOrder } from './board.js';
 import { parseRich, toXML } from './math.js';
 import { SURFACES, lookOf, inkOn } from './surface.js';
 
@@ -32,7 +32,6 @@ const ASSET = /^[0-9a-f]{64}$/;
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const num = (v) => String(Math.round(v * 100) / 100);
 
-/** A text box as XHTML (inside <foreignObject>): its text, and its maths as MathML. */
 /** A text box as XHTML; `color`: as it is shown (surface.js's inkOn), its own by default. */
 export function textXHTML(it, color = it.color) {
   const parts = parseRich(it.text).map((s) => ('text' in s ? xml(s.text) : toXML(s.math))).join('');
@@ -81,7 +80,7 @@ export function toSVG(items, { name = 'whiteboard', background = 'none', surface
       continue;
     }
     if (it.kind === 'text') {
-      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}" width="${num(it.w + 2)}" height="${num(it.h + 2)}">${textXHTML(it, inkOn(it.color, surface))}</foreignObject>`);
+      out.push(`<foreignObject x="${num(it.x)}" y="${num(it.y)}" width="${num(textRoom(it)[0])}" height="${num(textRoom(it)[1])}">${textXHTML(it, inkOn(it.color, surface))}</foreignObject>`);
       continue;
     }
     const hl = it.tool === 'highlighter';

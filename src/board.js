@@ -44,7 +44,19 @@ export function makeStroke({ id = newId(), tool, color, size, pts, z = 0 }) {
 
 /** @returns {Text} */
 export function makeText({ id = newId(), x, y, text, size, color, w = 0, h = 0, z = 0 }) {
-  return Object.freeze({ kind: 'text', id, x, y, text, size, color, w, h, z, bbox: [x, y, x + w, y + h] });
+  const [rw, rh] = textRoom({ size, w, h });
+  return Object.freeze({ kind: 'text', id, x, y, text, size, color, w, h, z, bbox: [x, y, x + rw, y + rh] });
+}
+
+/**
+ * The room a text box is drawn in: its measured size, and some to spare. Maths can come out
+ * wider when drawn than when measured (another maths font: Brave, for one, keeps fonts from
+ * the page that it lets an image use; or a board measured on another computer), and what
+ * does not fit is cut off; so the box is drawn with room to the right and below.
+ * @returns {[number, number]} width, height
+ */
+export function textRoom({ size, w, h }) {
+  return [Math.ceil(w + 2 + size * 0.5 + w * 0.25), Math.ceil(h + 2 + size * 0.3)];
 }
 
 /** @returns {Image} */

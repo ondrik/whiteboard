@@ -21,7 +21,7 @@ import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
 import { HIGHLIGHT_OPACITY, textXHTML, MATH_FONT, TEXT_FONT } from './svgfile.js';
 import { lookOf, inkOn } from './surface.js';
-import { drawOrder } from './board.js';
+import { drawOrder, textRoom } from './board.js';
 import { LASER_FADE_MS } from './editor.js';
 
 const TILE = 256;
@@ -170,7 +170,7 @@ export class Renderer {
    */
   textImage(it, scale) {
     // a power of two, and no bigger than 4096 pixels a side
-    const s = 2 ** Math.ceil(Math.log2(Math.min(scale, 4096 / Math.max(it.w, it.h, 1))));
+    const s = 2 ** Math.ceil(Math.log2(Math.min(scale, 4096 / Math.max(...textRoom(it), 1))));
     let m = textCache.get(it);
     if (!m) textCache.set(it, (m = new Map()));
     const key = `${this.surface}:${s}`;
@@ -178,7 +178,7 @@ export class Renderer {
     if (hit) return hit.img;
     const entry = { img: null };
     m.set(key, entry);
-    const w = it.w + 2, h = it.h + 2;
+    const [w, h] = textRoom(it);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
       `<style>${TEXT_STYLE}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
@@ -196,7 +196,7 @@ export class Renderer {
     if (it.kind === 'image') this.drawImageItem(ctx, it);
     else if (it.kind === 'text') {
       const img = this.textImage(it, scale);
-      if (img) ctx.drawImage(img, it.x, it.y, it.w + 2, it.h + 2);
+      if (img) ctx.drawImage(img, it.x, it.y, ...textRoom(it));
     } else drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface);
   }
 
