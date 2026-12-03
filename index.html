@@ -29,7 +29,8 @@
 
 <section id="boardsPanel" class="float panel" hidden aria-label="boards">
   <div class="row">
-    <button id="newBoard" type="button" title="start an empty board">＋ new board</button>
+    <button id="newBoard" type="button" title="start an empty white board">＋ whiteboard</button>
+    <button id="newBlackboard" type="button" title="start an empty blackboard: dark, with light chalk">＋ blackboard</button>
     <button id="importBtn" type="button" title="open a board saved as .svg">open file…</button>
     <input id="importFile" type="file" accept=".svg,image/svg+xml" hidden>
   </div>
@@ -101,6 +102,10 @@
 </div>
 
 <div class="float zoombar" role="group" aria-label="view">
+  <select id="surface" title="white board or blackboard: what is drawn shows on either" aria-label="board colour">
+    <option value="paper">white</option>
+    <option value="blackboard">black</option>
+  </select>
   <select id="background" title="the paper" aria-label="paper">
     <option value="none">plain</option>
     <option value="dots">dots</option>

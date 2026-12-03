@@ -19,7 +19,8 @@
 
 import { strokeRuns, simplePath, intersects } from './geometry.js';
 import { viewRect } from './camera.js';
-import { PAPER, HIGHLIGHT_OPACITY, textXHTML, MATH_FONT, TEXT_FONT } from './svgfile.js';
+import { HIGHLIGHT_OPACITY, textXHTML, MATH_FONT, TEXT_FONT } from './svgfile.js';
+import { lookOf, inkOn } from './surface.js';
 import { drawOrder } from './board.js';
 import { LASER_FADE_MS } from './editor.js';
 
@@ -61,11 +62,14 @@ function simpleOf(item, scale) {
   return r;
 }
 
-/** Draw one stroke (an item, or the one being drawn) with the context's current transform. */
-export function drawStroke(ctx, s, runs = runsOf(s)) {
+/**
+ * Draw one stroke (an item, or the one being drawn) with the context's current transform, as
+ * it is shown on `surface` (surface.js).
+ */
+export function drawStroke(ctx, s, runs = runsOf(s), surface = 'paper') {
   const hl = s.tool === 'highlighter';
-  ctx.globalCompositeOperation = hl ? 'multiply' : 'source-over';
-  ctx.strokeStyle = hl ? hexAlpha(s.color, HIGHLIGHT_OPACITY) : s.color;
+  ctx.globalCompositeOperation = hl ? lookOf(surface).blend : 'source-over';
+  ctx.strokeStyle = hl ? hexAlpha(s.color, HIGHLIGHT_OPACITY) : inkOn(s.color, surface);
   for (const { w, p } of runs) {
     ctx.lineWidth = w;
     ctx.stroke(p);
@@ -105,6 +109,7 @@ export class Renderer {
     this.editor = editor;
     this.dpr = 1;
     this.background = 'dots';
+    this.surface = 'paper'; // or 'blackboard' (surface.js)
     this.accent = '#a1155b';
     /** @type {Map<string, {canvas: HTMLCanvasElement|null, rect: number[], stale: boolean}>} */
     this.tiles = new Map();
@@ -168,13 +173,14 @@ export class Renderer {
     const s = 2 ** Math.ceil(Math.log2(Math.min(scale, 4096 / Math.max(it.w, it.h, 1))));
     let m = textCache.get(it);
     if (!m) textCache.set(it, (m = new Map()));
-    const hit = m.get(s);
+    const key = `${this.surface}:${s}`;
+    const hit = m.get(key);
     if (hit) return hit.img;
     const entry = { img: null };
-    m.set(s, entry);
+    m.set(key, entry);
     const w = it.w + 2, h = it.h + 2;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(w * s)}" height="${Math.ceil(h * s)}" viewBox="0 0 ${w} ${h}">` +
-      `<style>${TEXT_STYLE}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it)}</foreignObject></svg>`;
+      `<style>${TEXT_STYLE}</style><foreignObject x="0" y="0" width="${w}" height="${h}">${textXHTML(it, inkOn(it.color, this.surface))}</foreignObject></svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     const img = new Image();
     img.src = url;
@@ -191,7 +197,7 @@ export class Renderer {
     else if (it.kind === 'text') {
       const img = this.textImage(it, scale);
       if (img) ctx.drawImage(img, it.x, it.y, it.w + 2, it.h + 2);
-    } else drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale));
+    } else drawStroke(ctx, it, scale >= DETAIL_SCALE ? runsOf(it) : simpleOf(it, scale), this.surface);
   }
 
   resize(width, height, dpr) {
@@ -269,7 +275,7 @@ export class Renderer {
     const scale = c.zoom * dpr; // device pixels per world unit
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = PAPER;
+    ctx.fillStyle = lookOf(this.surface).fill;
     ctx.fillRect(0, 0, W, H);
     this.#drawBackground(scale);
 
@@ -339,14 +345,14 @@ export class Renderer {
     const sp = step * scale;
     const ox = -((c.x * scale) % sp + sp) % sp, oy = -((c.y * scale) % sp + sp) % sp;
     if (kind === 'dots') {
-      ctx.fillStyle = '#c3c9d1';
+      ctx.fillStyle = lookOf(this.surface).dots;
       const r = Math.max(1, 1.1 * this.dpr);
       for (let y = oy; y < H + sp; y += sp) {
         for (let x = ox; x < W + sp; x += sp) ctx.fillRect(Math.round(x - r / 2), Math.round(y - r / 2), r, r);
       }
       return;
     }
-    ctx.fillStyle = kind === 'grid' ? '#dfe4ea' : '#cfdbe8';
+    ctx.fillStyle = lookOf(this.surface)[kind === 'grid' ? 'grid' : 'lines'];
     const lw = Math.max(1, Math.round(this.dpr));
     for (let y = oy; y < H + sp; y += sp) ctx.fillRect(0, Math.round(y), W, lw);
     if (kind === 'grid') for (let x = ox; x < W + sp; x += sp) ctx.fillRect(Math.round(x), 0, lw, H);
@@ -364,7 +370,7 @@ export class Renderer {
     }
     if (live.stroke) {
       const runs = strokeRuns(live.stroke.tool, live.stroke.size, live.stroke.pts).map(({ w, d }) => ({ w, p: new Path2D(d) }));
-      drawStroke(ctx, live.stroke, runs);
+      drawStroke(ctx, live.stroke, runs, this.surface);
     }
     ctx.lineWidth = 1.25 / zoom;
     if (live.lasso && live.lasso.length >= 4) {
