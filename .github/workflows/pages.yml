@@ -35,7 +35,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      # the branch as it is now, not this run's commit: runs can finish out of order (one
+      # merged after another), and the last to deploy must not put back an older site
       - uses: actions/checkout@v5
+        with:
+          ref: master
       - name: Collect the site
         run: mkdir _site && cp -r index.html manifest.webmanifest sw.js icons src _site/
       - uses: actions/configure-pages@v6
