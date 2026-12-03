@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+
+const root = new URL('../', import.meta.url);
+const read = (p) => readFileSync(new URL(p, root), 'utf8');
+
+test('the service worker keeps every module and stylesheet the page loads', () => {
+  const sw = read('sw.js');
+  for (const f of readdirSync(new URL('src/', root))) assert.ok(sw.includes(`'src/${f}'`), `sw.js SHELL is missing src/${f}`);
+  for (const m of sw.matchAll(/'((?:src|icons)\/[^']+)'/g)) assert.ok(existsSync(new URL(m[1], root)), m[1]);
+});
+
+test('every module imported exists', () => {
+  for (const f of readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js'))) {
+    for (const m of read(`src/${f}`).matchAll(/from '(\.\/[^']+)'/g)) assert.ok(existsSync(new URL(`src/${m[1]}`, root)), `${f} imports ${m[1]}`);
+  }
+});
+
+test('the manifest is valid and its icons exist', () => {
+  const m = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(m.display, 'standalone');
+  assert.ok(m.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'));
+  for (const i of m.icons) assert.ok(existsSync(new URL(i.src, root)), i.src);
+});
+
+test('Pages publishes everything the page refers to', () => {
+  const wf = read('.github/workflows/pages.yml');
+  for (const f of ['index.html', 'manifest.webmanifest', 'sw.js', 'icons', 'src']) assert.match(wf, new RegExp(`cp -r .*\\b${f.replace('.', '\\.')}\\b`));
+});
+
+test('the Content Security Policy allows nothing inline and no other site', () => {
+  const html = read('index.html');
+  const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  const dir = Object.fromEntries(csp.split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+  assert.deepEqual(dir['script-src'], ["'self'"]);
+  assert.deepEqual(dir['style-src'], ["'self'"]);
+  assert.deepEqual(dir['connect-src'], ["'self'"]);
+  assert.deepEqual(dir['object-src'], ["'none'"]);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, 'no inline script');
+  assert.doesNotMatch(html, /<style\b/, 'no inline stylesheet');
+  assert.doesNotMatch(html, /\sstyle="/, 'no style attributes');
+  assert.doesNotMatch(html, /\son[a-z]+="/, 'no inline handlers');
+});
+
+test('every id ui.js looks up is in the page', () => {
+  const html = read('index.html');
+  const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  for (const m of read('src/ui.js').matchAll(/\$\('([^']+)'\)/g)) assert.ok(ids.has(m[1]), `#${m[1]} is not in index.html`);
+});
+
+test('only ui.js and render.js touch the DOM; only store.js the storage', () => {
+  for (const f of readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js'))) {
+    const src = read(`src/${f}`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    if (!['ui.js', 'render.js', 'main.js'].includes(f)) assert.doesNotMatch(src, /\b(document|window|navigator|location)\.|\bnew Path2D\b|\brequestAnimationFrame\(/, f);
+    if (f !== 'store.js') assert.doesNotMatch(src, /\bindexedDB\b/, f);
+  }
+});

@@ -1,0 +1,123 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  widthAt, quantize, fmt, strokeRuns, strokeBBox, distToSegment, strokeHitsCircle,
+  strokeHitsSweep, pointInPolygon, strokeInLasso, intersects, union, pointsBBox,
+} from '../src/geometry.js';
+import { makeStroke } from '../src/board.js';
+
+test('a pen widens with pressure, a highlighter does not', () => {
+  assert.equal(widthAt('pen', 2, 0.5), 2);
+  assert.ok(widthAt('pen', 2, 1) > widthAt('pen', 2, 0.1));
+  assert.equal(widthAt('pen', 2, 7), widthAt('pen', 2, 1)); // clamped
+  assert.equal(widthAt('highlighter', 18, 0.1), 18);
+  assert.equal(widthAt('highlighter', 18, 1), 18);
+});
+
+test('widths are rounded to steps of 8 %', () => {
+  assert.equal(quantize(2), quantize(2.03));
+  assert.ok(Math.abs(quantize(2) - 2) / 2 < 0.05);
+  assert.notEqual(quantize(2), quantize(2.4));
+});
+
+test('numbers in path data have two decimals and no -0', () => {
+  assert.equal(fmt(1.23456), '1.23');
+  assert.equal(fmt(-0.001), '0');
+  assert.equal(fmt(10), '10');
+});
+
+test('one point is a dot', () => {
+  const runs = strokeRuns('pen', 2, [5, 5, 0.5]);
+  assert.equal(runs.length, 1);
+  assert.match(runs[0].d, /^M5 5L5\.01 5$/);
+});
+
+test('a stroke of even pressure is one run: a line, quadratic pieces through midpoints, a line', () => {
+  const runs = strokeRuns('pen', 2, [0, 0, 0.5, 10, 0, 0.5, 20, 10, 0.5, 30, 10, 0.5]);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].d, 'M0 0L5 0Q10 0 15 5Q20 10 25 10L30 10');
+});
+
+test('changing pressure cuts the stroke into runs that join end to start', () => {
+  const pts = [];
+  for (let i = 0; i < 20; i++) pts.push(i * 5, 0, i / 19);
+  const runs = strokeRuns('pen', 2, pts);
+  assert.ok(runs.length > 1);
+  for (let k = 1; k < runs.length; k++) {
+    const end = runs[k - 1].d.match(/([-\d.]+) ([-\d.]+)$/).slice(1).join(' ');
+    const start = runs[k].d.match(/^M([-\d.]+) ([-\d.]+)/).slice(1).join(' ');
+    assert.equal(start, end);
+    assert.notEqual(runs[k].w, runs[k - 1].w);
+  }
+  assert.ok(runs[runs.length - 1].w > runs[0].w);
+});
+
+test('a highlighter is one run whatever the pressure', () => {
+  const runs = strokeRuns('highlighter', 18, [0, 0, 0.1, 10, 0, 0.9, 20, 0, 0.3]);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].w, quantize(18));
+});
+
+test('the box covers the ink', () => {
+  const b = strokeBBox('pen', 4, [0, 0, 0.5, 100, 50, 0.5]);
+  assert.ok(b[0] <= -2 && b[1] <= -2 && b[2] >= 102 && b[3] >= 52);
+  assert.deepEqual(strokeBBox('pen', 2, []), [0, 0, 0, 0]);
+});
+
+test('boxes', () => {
+  assert.ok(intersects([0, 0, 10, 10], [10, 10, 20, 20]));
+  assert.ok(!intersects([0, 0, 10, 10], [11, 0, 20, 10]));
+  assert.deepEqual(union(null, [1, 2, 3, 4]), [1, 2, 3, 4]);
+  assert.deepEqual(union([0, 0, 1, 1], [-1, 2, 3, 4]), [-1, 0, 3, 4]);
+  assert.deepEqual(pointsBBox([1, 5, -2, 3]), [-2, 3, 1, 5]);
+  assert.equal(pointsBBox([]), null);
+});
+
+test('distance to a segment', () => {
+  assert.equal(distToSegment(5, 3, 0, 0, 10, 0), 3);
+  assert.equal(distToSegment(-4, 3, 0, 0, 10, 0), 5);
+  assert.equal(distToSegment(3, 4, 0, 0, 0, 0), 5);
+});
+
+test('the eraser hits a stroke within its radius plus half the ink', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5, 100, 0, 0.5] });
+  assert.ok(strokeHitsCircle(s, 50, 5, 4.5));
+  assert.ok(!strokeHitsCircle(s, 50, 10, 4.5));
+  assert.ok(!strokeHitsCircle(s, 500, 0, 4.5));
+  const dot = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [0, 0, 0.5] });
+  assert.ok(strokeHitsCircle(dot, 3, 0, 2.5));
+});
+
+test('a fast eraser does not jump over a stroke', () => {
+  const s = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [50, -100, 0.5, 50, 100, 0.5] });
+  assert.ok(strokeHitsSweep(s, 0, 0, 100, 0, 3));
+  assert.ok(!strokeHitsSweep(s, 0, 0, 40, 0, 3));
+});
+
+test('point in polygon', () => {
+  const sq = [0, 0, 10, 0, 10, 10, 0, 10];
+  assert.ok(pointInPolygon(5, 5, sq));
+  assert.ok(!pointInPolygon(15, 5, sq));
+});
+
+test('the lasso takes a stroke when at least half of it is inside', () => {
+  const sq = [0, 0, 100, 0, 100, 100, 0, 100];
+  const inside = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [10, 10, 0.5, 50, 50, 0.5, 90, 10, 0.5] });
+  const half = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [50, 50, 0.5, 150, 50, 0.5] });
+  const out = makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [150, 50, 0.5, 200, 50, 0.5, 90, 50, 0.5] });
+  assert.ok(strokeInLasso(inside, sq));
+  assert.ok(strokeInLasso(half, sq));
+  assert.ok(!strokeInLasso(out, sq));
+});
+
+test('far out, a stroke is drawn as a plain polyline with fewer points', async () => {
+  const { simplePath } = await import('../src/geometry.js');
+  const pts = [];
+  for (let i = 0; i <= 100; i++) pts.push(i, 0, 0.5);
+  const d = simplePath(pts, 10);
+  assert.equal(d.match(/L/g).length, 10);
+  assert.match(d, /^M0 0/);
+  assert.match(d, /L100 0$/);
+  assert.equal(simplePath([5, 5, 0.5], 10), 'M5 5L5.01 5');
+  assert.equal(simplePath([], 1), '');
+});

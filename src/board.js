@@ -1,0 +1,149 @@
+// The board: its items, the index that finds them by place, and undo / redo.
+//
+// Items are frozen values. A change replaces some items by others (adding is replacing
+// nothing, deleting is replacing by nothing, moving is replacing an item by a moved copy with
+// the same id), so one kind of history entry, {before, after}, undoes them all. Changes made
+// in one gesture (all the strokes one eraser drag takes) share a `group` and are undone as one.
+//
+// Pure, tested headless.
+
+import { Grid } from './spatial.js';
+import { strokeBBox, intersects, union, TOOLS } from './geometry.js';
+
+/** @typedef {import('./geometry.js').BBox} BBox */
+/**
+ * @typedef {Readonly<{kind: 'stroke', id: string, tool: 'pen'|'highlighter', color: string,
+ *   size: number, pts: number[], z: number, bbox: BBox}>} Item
+ */
+
+const HISTORY = 500;
+
+const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
+/** A random id: 12 characters, about 62 bits. */
+export function newId(len = 12) {
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  let s = '';
+  for (const b of bytes) s += ALPHABET[b % 36];
+  return s;
+}
+
+/** @returns {Item} */
+export function makeStroke({ id = newId(), tool, color, size, pts, z = 0 }) {
+  if (!TOOLS.includes(tool)) throw new Error(`unknown tool ${tool}`);
+  return Object.freeze({ kind: 'stroke', id, tool, color, size, pts, z, bbox: strokeBBox(tool, size, pts) });
+}
+
+/** The item moved by (dx, dy), keeping its id. @param {Item} item @returns {Item} */
+export function translate(item, dx, dy) {
+  const pts = item.pts.slice();
+  for (let i = 0; i + 1 < pts.length; i += 3) {
+    pts[i] = Math.round((pts[i] + dx) * 100) / 100;
+    pts[i + 1] = Math.round((pts[i + 1] + dy) * 100) / 100;
+  }
+  return makeStroke({ ...item, pts });
+}
+
+/** What is stored of an item (its box is computed again when it is read). */
+export const plain = ({ id, tool, color, size, pts, z }) => ({ id, tool, color, size, pts, z });
+
+const byZ = (a, b) => a.z - b.z;
+
+export class Board {
+  /** @param {Item[]} items */
+  constructor(items = []) {
+    /** @type {Map<string, Item>} */
+    this.items = new Map();
+    this.index = new Grid();
+    this.maxZ = 0;
+    /** @type {{before: Item[], after: Item[], group?: string}[]} */
+    this.undoStack = [];
+    this.redoStack = [];
+    /** @type {Set<(change: {removed: Item[], added: Item[]}) => void>} */
+    this.listeners = new Set();
+    for (const it of items) this.#put(it);
+  }
+
+  get size() { return this.items.size; }
+  get(id) { return this.items.get(id); }
+  has(id) { return this.items.has(id); }
+  /** All items, bottom to top. */
+  all() { return [...this.items.values()].sort(byZ); }
+
+  /** The items whose box meets `rect`, bottom to top. @param {BBox} rect */
+  query(rect) {
+    return this.index.query(rect).map((id) => this.items.get(id)).sort(byZ);
+  }
+
+  /** The box around every item, or null for an empty board. @returns {BBox|null} */
+  bounds(ids = null) {
+    let b = null;
+    for (const it of ids ? [...ids].map((id) => this.items.get(id)).filter(Boolean) : this.items.values()) b = union(b, it.bbox);
+    return b;
+  }
+
+  /** A z above every item so far. */
+  nextZ() { return ++this.maxZ; }
+
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+
+  /**
+   * Replace the items `remove` (items or ids) by `add`, as one step of the history (or as part
+   * of the last step, when both carry the same `group`).
+   */
+  commit(remove, add, group = undefined) {
+    const before = remove.map((r) => this.items.get(typeof r === 'string' ? r : r.id)).filter(Boolean);
+    if (!before.length && !add.length) return;
+    this.#apply(before, add);
+    this.redoStack = [];
+    const top = this.undoStack[this.undoStack.length - 1];
+    if (group !== undefined && top && top.group === group) {
+      const madeHere = new Set(top.after.map((i) => i.id));
+      const goneNow = new Set(before.map((i) => i.id));
+      top.before = [...top.before, ...before.filter((i) => !madeHere.has(i.id))];
+      top.after = [...top.after.filter((i) => !goneNow.has(i.id)), ...add];
+      return;
+    }
+    this.undoStack.push({ before, after: add, group });
+    if (this.undoStack.length > HISTORY) this.undoStack.shift();
+  }
+
+  get canUndo() { return this.undoStack.length > 0; }
+  get canRedo() { return this.redoStack.length > 0; }
+
+  undo() {
+    const op = this.undoStack.pop();
+    if (!op) return false;
+    this.#apply(op.after, op.before);
+    this.redoStack.push(op);
+    return true;
+  }
+
+  redo() {
+    const op = this.redoStack.pop();
+    if (!op) return false;
+    this.#apply(op.before, op.after);
+    this.undoStack.push(op);
+    return true;
+  }
+
+  #put(it) {
+    this.items.set(it.id, it);
+    this.index.insert(it.id, it.bbox);
+    if (it.z > this.maxZ) this.maxZ = it.z;
+  }
+
+  #apply(removed, added) {
+    for (const it of removed) { this.items.delete(it.id); this.index.remove(it.id); }
+    for (const it of added) this.#put(it);
+    for (const fn of this.listeners) fn({ removed, added });
+  }
+}
+
+/** The box around a change (for redrawing). @returns {BBox|null} */
+export function changeBounds({ removed, added }) {
+  let b = null;
+  for (const it of [...removed, ...added]) b = union(b, it.bbox);
+  return b;
+}
+
+export { intersects };

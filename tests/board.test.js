@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Board, makeStroke, translate, plain, newId, changeBounds } from '../src/board.js';
+
+const stroke = (x, y, z = 0) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, y, 0.5, x + 10, y, 0.5], z });
+
+test('ids are random and of a safe alphabet', () => {
+  const a = newId(), b = newId();
+  assert.match(a, /^[a-z0-9]{12}$/);
+  assert.notEqual(a, b);
+});
+
+test('items are frozen, with a box', () => {
+  const s = stroke(0, 0);
+  assert.ok(Object.isFrozen(s));
+  assert.ok(s.bbox[2] >= 10);
+  assert.throws(() => makeStroke({ tool: 'spray', color: '#000000', size: 1, pts: [0, 0, 1] }));
+});
+
+test('translate keeps the id and moves the box', () => {
+  const s = stroke(0, 0);
+  const t = translate(s, 5, -3);
+  assert.equal(t.id, s.id);
+  assert.deepEqual(t.pts.slice(0, 2), [5, -3]);
+  assert.equal(t.bbox[0], s.bbox[0] + 5);
+  assert.deepEqual(Object.keys(plain(t)).sort(), ['color', 'id', 'pts', 'size', 'tool', 'z']);
+});
+
+test('add, query bottom to top, bounds', () => {
+  const b = new Board();
+  const s1 = stroke(0, 0, 2), s2 = stroke(5, 0, 1), far = stroke(5000, 5000, 3);
+  b.commit([], [s1, s2, far]);
+  assert.deepEqual(b.query([0, -5, 20, 5]).map((i) => i.id), [s2.id, s1.id]);
+  assert.deepEqual(b.all().map((i) => i.z), [1, 2, 3]);
+  assert.ok(b.bounds()[2] >= 5010);
+  assert.equal(b.bounds([s1.id])[2], s1.bbox[2]);
+  assert.equal(new Board().bounds(), null);
+  assert.equal(b.nextZ(), 4);
+});
+
+test('undo and redo add, delete and move', () => {
+  const b = new Board();
+  const s = stroke(0, 0);
+  b.commit([], [s]);
+  b.commit([s.id], [translate(s, 100, 0)]);
+  assert.equal(b.get(s.id).pts[0], 100);
+  b.undo();
+  assert.equal(b.get(s.id).pts[0], 0);
+  b.commit([s], []);
+  assert.equal(b.size, 0);
+  assert.ok(!b.canRedo, 'a new change drops what could be redone');
+  b.undo();
+  assert.equal(b.size, 1);
+  b.undo();
+  assert.equal(b.size, 0);
+  assert.ok(!b.canUndo);
+  assert.equal(b.undo(), false);
+  b.redo();
+  b.redo();
+  assert.equal(b.size, 0);
+  assert.equal(b.redo(), false);
+});
+
+test('changes in one group are undone as one', () => {
+  const b = new Board();
+  const [a, c, d] = [stroke(0, 0), stroke(20, 0), stroke(40, 0)];
+  b.commit([], [a, c, d]);
+  b.commit([a], [], 'g');
+  b.commit([c], [], 'g');
+  b.commit([d], [], 'other');
+  assert.equal(b.size, 0);
+  b.undo();
+  assert.deepEqual(b.all().map((i) => i.id), [d.id]);
+  b.undo();
+  assert.equal(b.size, 3);
+  b.redo();
+  assert.equal(b.size, 1);
+});
+
+test('a group that adds and then removes what it added cancels out', () => {
+  const b = new Board();
+  const s = stroke(0, 0);
+  b.commit([], [s], 'g');
+  b.commit([s], [], 'g');
+  assert.equal(b.undoStack.length, 1);
+  assert.deepEqual(b.undoStack[0].before, []);
+  assert.deepEqual(b.undoStack[0].after, []);
+});
+
+test('listeners hear every change, with what went and what came', () => {
+  const b = new Board();
+  const seen = [];
+  const off = b.onChange((c) => seen.push([c.removed.length, c.added.length]));
+  const s = stroke(0, 0);
+  b.commit([], [s]);
+  b.undo();
+  b.redo();
+  b.commit(['missing'], []); // nothing to do
+  off();
+  b.commit([s], []);
+  assert.deepEqual(seen, [[0, 1], [1, 0], [0, 1]]);
+  assert.deepEqual(changeBounds({ removed: [s], added: [] }), s.bbox);
+});
+
+test('history is capped', () => {
+  const b = new Board();
+  for (let i = 0; i < 520; i++) b.commit([], [stroke(i, 0)]);
+  assert.equal(b.undoStack.length, 500);
+});
