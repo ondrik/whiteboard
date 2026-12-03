@@ -4,7 +4,7 @@
 // the site is picked up on the next start whenever online; the copy is only used when the
 // network fails. Boards live in IndexedDB, not here.
 
-const CACHE = 'whiteboard-v6';
+const CACHE = 'whiteboard-v7';
 const SHELL = [
   './',
   'manifest.webmanifest',
@@ -31,6 +31,7 @@ const SHELL = [
   'src/auth.js',
   'src/github.js',
   'src/merge.js',
+  'src/pdf.js',
   'icons/icon.svg',
   'icons/icon-192.png',
 ];
@@ -58,7 +59,9 @@ self.addEventListener('fetch', (e) => {
     key = new Request(root);
   }
   e.respondWith(
-    fetch(req).then((res) => {
+    // always asked of the server (a file that has not changed comes back as a short 304):
+    // the browser's own cache could hand out old modules beside new ones after an update
+    fetch(req, { cache: 'no-cache' }).then((res) => {
       if (res.ok) {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(key, copy));

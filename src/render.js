@@ -78,6 +78,22 @@ function prepare(ctx) {
   ctx.lineJoin = 'round';
 }
 
+/**
+ * An SVG document (svgfile.js's toSVG) drawn on a new canvas `width` × `height` pixels, for
+ * a .png or .pdf. Loaded from a data: URL: a picture made from a blob: URL and holding text
+ * boxes (a <foreignObject>) would leave the canvas unreadable in Chrome.
+ */
+export async function rasterize(svg, width, height) {
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+  return canvas;
+}
+
 export class Renderer {
   /**
    * @param {HTMLCanvasElement} canvas

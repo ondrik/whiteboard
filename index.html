@@ -34,7 +34,7 @@
     <input id="importFile" type="file" accept=".svg,image/svg+xml" hidden>
   </div>
   <ul id="boardList" class="boardlist"></ul>
-  <p class="note">Boards are kept in this browser. <em>save .svg</em> makes a file you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
+  <p class="note">Boards are kept in this browser. <em>save</em> makes a file (.svg, .png or .pdf) you can keep or share, and <em>open file…</em> reads it back; <em>GitHub</em> keeps a board in a repository.</p>
   <p class="note"><a href="https://github.com/whiteboard-app/whiteboard-app.github.io" target="_blank" rel="noopener noreferrer">whiteboard's source on GitHub</a></p>
 </section>
 
@@ -96,7 +96,7 @@
 <div class="float topright">
   <button id="shareBtn" type="button" class="sharebtn" data-status="off" title="share this board" aria-expanded="false" aria-controls="sharePanel"><span class="sharedot" aria-hidden="true"></span><span id="shareLabel">share</span></button>
   <button id="ghBtn" type="button" class="sharebtn" data-status="off" title="save this board to a GitHub repository" aria-expanded="false" aria-controls="ghPanel"><span class="sharedot" aria-hidden="true"></span><span>GitHub</span></button>
-  <button id="exportBtn" type="button" title="save the board as an .svg file (Ctrl+S): a picture, with the board kept inside it">save .svg</button>
+  <button id="exportBtn" type="button" title="save the board as a file" aria-expanded="false" aria-controls="exportPanel">save</button>
   <button id="theme" type="button" class="icon" title="switch light / dark theme" aria-label="switch light / dark theme">◐</button>
 </div>
 
@@ -112,6 +112,12 @@
   <button id="zoomIn" type="button" class="icon" title="zoom in (Ctrl+=)" aria-label="zoom in">+</button>
   <button id="zoomFit" type="button" title="show the whole board, or the selection (Shift+1)">fit</button>
 </div>
+
+<section id="exportPanel" class="float panel exportpanel" hidden aria-label="save the board as a file">
+  <button id="saveSVG" type="button" class="choice"><b>.svg</b><span>a picture with the board kept inside it: open it here again (Ctrl+S)</span></button>
+  <button id="savePNG" type="button" class="choice"><b>.png</b><span>a picture, twice the size of the board on the screen</span></button>
+  <button id="savePDF" type="button" class="choice"><b>.pdf</b><span>one page the size of the board, to print or send</span></button>
+</section>
 
 <section id="sharePanel" class="float panel sharepanel" hidden aria-label="sharing">
   <div id="shareOff">
