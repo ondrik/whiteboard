@@ -12,8 +12,8 @@ no installation, no account; your boards stay in your browser.
 
 - **Draw** with the pen (`P`) or the highlighter (`H`); pick a colour and a width in the
   toolbar (the rainbow ring opens a colour wheel, as in Philips Hue's app: round for the
-  hue, in and out for how strong, a slider for brightness, and the colours used lately). With a drawing tablet the line follows the
-  pen's pressure; with a mouse, a fast line comes out a little thinner. A pen's eraser end
+  hue, in and out for how strong, a slider for brightness, and the colours used lately).
+  With a drawing tablet the line follows the pen's pressure; with a mouse, a fast line comes out a little thinner. A pen's eraser end
   erases.
 - **Erase** (`E`) whole strokes by brushing over them, or — *partial* — only the parts the
   eraser passes over; three sizes. The eraser leaves text and pictures alone.
