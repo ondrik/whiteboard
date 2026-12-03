@@ -12,14 +12,15 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
   (milestone 2) and live sharing (milestone 3) must keep it so: a relay may only be as small
   and stateless as meditor's `worker/relay.js`.
 - `node --test tests/*.test.js` must pass with **zero `node_modules`**.
-- **Only `ui.js`, `render.js` (the canvas it is given) and `textlayer.js` (the text boxes'
-  layer) touch the DOM; only `store.js` touches IndexedDB.** Geometry, the camera, the board
+- **Only `ui.js`, `render.js` (the canvas it is given) and `textlayer.js` (measuring text
+  boxes) touch the DOM; only `store.js` touches IndexedDB.** Geometry, the camera, the board
   and its history, the editor (tools and gestures), LaTeX → MathML (`math.js`), the file
   format and navigation are pure modules with headless tests; `tests/app.test.js` checks
   this.
 - **Text is never parsed as HTML.** `math.js` turns LaTeX into a tree of only the MathML
   tags and attributes it writes itself, with text as text; `textlayer.js` builds it with
-  `createElementNS` / `createTextNode`, `toXML` escapes it for files. Keep it so: no
+  `createElementNS` / `createTextNode`, `toXML` escapes it for files and for the SVG images
+  `render.js` draws text boxes from. Keep it so: no
   `innerHTML`, and nothing from a board's text as a tag or attribute name.
 - **Board files are untrusted.** `svgfile.js`'s `fromSVG` reads only the JSON in
   `<metadata id="whiteboard">` and rebuilds every item through `readItem`, which checks every
@@ -47,10 +48,14 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 - Items are strokes, text boxes (`$…$` / `$$…$$` LaTeX in plain text; w × h measured when
   edited) and pictures (an `asset`: the SHA-256 of bytes kept once in IndexedDB's `assets`).
   Every change, moves and resizes included, is `transformItem` or a replacement.
-- `render.js` draws strokes and pictures in cached 256 px tiles at power-of-two zoom
-  levels, and the live layer (stroke in progress, lasso, selection and its resize handle,
-  eraser, laser) on top every frame. Text is HTML + MathML in `textlayer.js`, over the
-  canvas: so text is always above ink and pictures (the .svg writes it last to match).
+- `render.js` draws the board in cached 256 px tiles at power-of-two zoom levels, and the
+  live layer (stroke in progress, lasso, selection and its resize handle, eraser, laser) on
+  top every frame. Text boxes are drawn as images: an SVG whose <foreignObject> holds the
+  same XHTML + MathML as the exported file (`textXHTML`), drawn by the browser once per
+  zoom level. Their size is measured in the DOM (`textlayer.js`) when they are edited.
+- Items are drawn in `drawOrder` (board.js) — the stacking order (z), except that between
+  two pictures highlighter goes under ink and text — on the board and in the .svg alike.
+  `Editor.restack` moves the selection to the front / back or one step past what it overlaps.
 - The eraser touches strokes only; its partial mode cuts a stroke into pieces
   (`eraseStroke`). The laser's trails live in the editor, never on the board.
 - The board itself is always paper-coloured; the theme changes only the controls.

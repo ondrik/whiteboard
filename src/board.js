@@ -188,6 +188,25 @@ export class Board {
   }
 }
 
+/**
+ * The order to draw items in (they come bottom to top): as stacked, except that highlighter
+ * goes under ink and text — between two pictures, the highlighter strokes first. So a
+ * highlight never covers writing, but does cover a picture beneath it.
+ * @param {Item[]} items  bottom to top
+ */
+export function drawOrder(items) {
+  const out = [];
+  let marks = [], rest = [];
+  const flush = () => { out.push(...marks, ...rest); marks = []; rest = []; };
+  for (const it of items) {
+    if (it.kind === 'image') { flush(); out.push(it); }
+    else if (it.kind === 'stroke' && it.tool === 'highlighter') marks.push(it);
+    else rest.push(it);
+  }
+  flush();
+  return out;
+}
+
 /** The box around a change (for redrawing). @returns {BBox|null} */
 export function changeBounds({ removed, added }) {
   let b = null;

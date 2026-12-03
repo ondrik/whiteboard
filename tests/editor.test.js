@@ -330,3 +330,35 @@ test('the laser leaves a trail that fades, and nothing on the board', () => {
   assert.ok(!ed.pruneLasers(end + 5000));
   assert.equal(ed.live().lasers.length, 0);
 });
+
+test('restacking: to the front and back, and one step past what it overlaps', () => {
+  const at = (x, z) => makeStroke({ tool: 'pen', color: '#000000', size: 2, pts: [x, 0, 0.5, x + 10, 0, 0.5], z });
+  const a = at(0, 1), b = at(5, 2), far = at(500, 3), c = at(3, 4);
+  const ed = setup([a, b, far, c]);
+  const order = () => ed.board.all().map((i) => i.id);
+  ed.setSelection([a.id]);
+  ed.restack('forward');
+  assert.deepEqual(order(), [b.id, a.id, far.id, c.id], 'past b only');
+  ed.restack('forward');
+  assert.deepEqual(order(), [b.id, far.id, c.id, a.id], 'past c: far does not overlap, so it does not count');
+  ed.restack('forward');
+  assert.deepEqual(order(), [b.id, far.id, c.id, a.id], 'already on top');
+  ed.restack('back');
+  assert.deepEqual(order(), [a.id, b.id, far.id, c.id]);
+  ed.restack('backward');
+  assert.equal(order()[0], a.id, 'already at the bottom');
+  ed.setSelection([a.id, b.id]);
+  ed.restack('front');
+  assert.deepEqual(order(), [far.id, c.id, a.id, b.id], 'the selection keeps its own order');
+  ed.undo();
+  assert.deepEqual(order(), [a.id, b.id, far.id, c.id]);
+});
+
+test('the text box being edited is hidden, and stays hidden through a move', () => {
+  const t = makeText({ x: 0, y: 0, text: 'x', size: 20, color: '#000000', w: 20, h: 20, z: 1 });
+  const ed = setup([t]);
+  ed.setEditing(t.id);
+  assert.ok(ed.hidden.has(t.id));
+  ed.setEditing(null);
+  assert.equal(ed.hidden.size, 0);
+});
