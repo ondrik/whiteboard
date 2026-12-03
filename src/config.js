@@ -12,8 +12,8 @@ export const DEV_RELAY = 'ws://localhost:8787';
  * empty, only personal access tokens are offered.
  */
 export const GITHUB_APP = {
-  clientId: '',
-  slug: '',
+  clientId: 'Iv23liypSidUjJhedUBf',
+  slug: 'whiteboard-app',
   relay: 'https://whiteboard-auth.ondra-lengal.workers.dev',
 };
 
