@@ -1,19 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <title>whiteboard</title>
-  <!-- maskable: full bleed, the picture inside the middle 80 % -->
-  <rect width="512" height="512" fill="#fcfbf8"/>
-  <g fill="#c3c9d1"><circle cx="32" cy="32" r="6"/><circle cx="96" cy="32" r="6"/><circle cx="160" cy="32" r="6"/><circle cx="224" cy="32" r="6"/><circle cx="288" cy="32" r="6"/><circle cx="352" cy="32" r="6"/><circle cx="416" cy="32" r="6"/><circle cx="480" cy="32" r="6"/><circle cx="32" cy="96" r="6"/><circle cx="96" cy="96" r="6"/><circle cx="160" cy="96" r="6"/><circle cx="224" cy="96" r="6"/><circle cx="288" cy="96" r="6"/><circle cx="352" cy="96" r="6"/><circle cx="416" cy="96" r="6"/><circle cx="480" cy="96" r="6"/><circle cx="32" cy="160" r="6"/><circle cx="96" cy="160" r="6"/><circle cx="160" cy="160" r="6"/><circle cx="224" cy="160" r="6"/><circle cx="288" cy="160" r="6"/><circle cx="352" cy="160" r="6"/><circle cx="416" cy="160" r="6"/><circle cx="480" cy="160" r="6"/><circle cx="32" cy="224" r="6"/><circle cx="96" cy="224" r="6"/><circle cx="160" cy="224" r="6"/><circle cx="224" cy="224" r="6"/><circle cx="288" cy="224" r="6"/><circle cx="352" cy="224" r="6"/><circle cx="416" cy="224" r="6"/><circle cx="480" cy="224" r="6"/><circle cx="32" cy="288" r="6"/><circle cx="96" cy="288" r="6"/><circle cx="160" cy="288" r="6"/><circle cx="224" cy="288" r="6"/><circle cx="288" cy="288" r="6"/><circle cx="352" cy="288" r="6"/><circle cx="416" cy="288" r="6"/><circle cx="480" cy="288" r="6"/><circle cx="32" cy="352" r="6"/><circle cx="96" cy="352" r="6"/><circle cx="160" cy="352" r="6"/><circle cx="224" cy="352" r="6"/><circle cx="288" cy="352" r="6"/><circle cx="352" cy="352" r="6"/><circle cx="416" cy="352" r="6"/><circle cx="480" cy="352" r="6"/><circle cx="32" cy="416" r="6"/><circle cx="96" cy="416" r="6"/><circle cx="160" cy="416" r="6"/><circle cx="224" cy="416" r="6"/><circle cx="288" cy="416" r="6"/><circle cx="352" cy="416" r="6"/><circle cx="416" cy="416" r="6"/><circle cx="480" cy="416" r="6"/><circle cx="32" cy="480" r="6"/><circle cx="96" cy="480" r="6"/><circle cx="160" cy="480" r="6"/><circle cx="224" cy="480" r="6"/><circle cx="288" cy="480" r="6"/><circle cx="352" cy="480" r="6"/><circle cx="416" cy="480" r="6"/><circle cx="480" cy="480" r="6"/></g>
-  <g transform="translate(51.2 51.2) scale(0.8)">
-  <!-- a yellow highlight, and a line of ink it is drawing -->
-  <path d="M108 384 H404" stroke="#ffd43b" stroke-width="48" stroke-linecap="round" opacity="0.85"/>
-  <path d="M112 352 C152 343 182 342 214 344" fill="none" stroke="#14202a" stroke-width="14" stroke-linecap="round"/>
-  <!-- the pen, in meditor's magenta -->
-  <g transform="translate(212 344) rotate(-42)">
-    <path d="M0 0 L78 -34 L78 34 Z" fill="#ead8bf"/>
-    <path d="M0 0 L26 -11.3 L26 11.3 Z" fill="#14202a"/>
-    <rect x="76" y="-34" width="214" height="68" fill="#a1155b"/>
-    <rect x="76" y="-34" width="214" height="18" fill="#c4417f"/>
-    <rect x="276" y="-34" width="56" height="68" rx="24" fill="#6e0c3c"/>
+  <rect width="512" height="512" fill="#ffffff"/>
+  <g transform="translate(256 256) scale(0.39) translate(-627 -612)">
+  <!-- a board, in a frame -->
+  <rect x="163.5" y="280.5" width="927" height="663" rx="54" fill="#ffffff" stroke="#2d3e50" stroke-width="53"/>
+  <!-- a line of ink -->
+  <path d="M276 718 C340 642 420 590 462 606 C504 626 418 724 437 755 C462 790 560 654 612 686 C652 714 664 806 742 780" fill="none" stroke="#0b5fe3" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- the marker that draws it -->
+  <g transform="translate(742 778) rotate(-50.5)" stroke-linejoin="round">
+    <g stroke="#ffffff" stroke-width="28">
+      <path d="M8 -14 L100 -50 L100 50 L8 14 Z"/>
+      <rect x="90" y="-62" width="290" height="124" rx="20"/>
+      <rect x="370" y="-62" width="135" height="124" rx="30"/>
+    </g>
+    <path d="M-6 -12 L22 -16 L22 16 L-6 12 Z" fill="#0b5fe3" stroke="#0b5fe3" stroke-width="10"/>
+    <path d="M18 -18 L100 -50 L100 50 L18 18 Z" fill="#2d3e50" stroke="#2d3e50" stroke-width="10"/>
+    <rect x="90" y="-62" width="290" height="124" rx="20" fill="#2d3e50"/>
+    <rect x="130" y="-28" width="215" height="56" rx="4" fill="#f2f4f8"/>
+    <rect x="378" y="-62" width="127" height="124" rx="30" fill="#0b5fe3"/>
   </g>
   </g>
 </svg>
