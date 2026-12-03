@@ -67,9 +67,7 @@
   </div>
   <div class="group" role="group" aria-label="colour">
     <span id="swatches" class="swatches"></span>
-    <label class="custom" title="another colour">
-      <input id="customColor" type="color" aria-label="another colour">
-    </label>
+    <button id="customBtn" type="button" class="custom" title="another colour" aria-label="another colour" aria-expanded="false" aria-controls="colorPanel"></button>
   </div>
   <div class="group" role="group" aria-label="width" id="sizes"></div>
   <div class="group" role="group" aria-label="history">
@@ -81,6 +79,18 @@
     </button>
   </div>
 </nav>
+
+<section id="colorPanel" class="float panel colorpanel" hidden aria-label="another colour">
+  <div id="wheel" class="wheel" role="slider" tabindex="0" aria-label="colour: drag around for the hue, in or out for how strong (arrow keys too)">
+    <span id="wheelThumb" class="thumb"></span>
+  </div>
+  <input id="brightness" class="brightness" type="range" min="0" max="100" step="1" aria-label="brightness">
+  <div class="colorrow">
+    <span id="colorPreview" class="preview" aria-hidden="true"></span>
+    <input id="colorHex" type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="the colour as hex, e.g. #1f5fbf">
+  </div>
+  <div id="recentColors" class="swatches recent" role="group" aria-label="recent colours"></div>
+</section>
 
 <div class="float topright">
   <button id="shareBtn" type="button" class="sharebtn" data-status="off" title="share this board" aria-expanded="false" aria-controls="sharePanel"><span class="sharedot" aria-hidden="true"></span><span id="shareLabel">share</span></button>

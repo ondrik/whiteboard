@@ -14,11 +14,13 @@ import { RelayTransport, TabTransport, both } from './net.js';
 import { relayFor } from './config.js';
 import { newSecrets, linkKey, passwordKey, passwordCheck, exportKey, signingKey, verifyingKey } from './crypto.js';
 import { fit } from './camera.js';
+import { hsvToHex, hexToHsv, normalHex, wheelAt, wheelPoint, remember } from './colorwheel.js';
 import * as store from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const LAST = 'whiteboard:last';
 const THEME = 'whiteboard:theme';
+const RECENT = 'whiteboard:colors';
 const UNTITLED = 'Untitled board';
 
 /** @type {Editor} */ let editor;
@@ -591,7 +593,7 @@ const styleTool = () => (['highlighter', 'text'].includes(editor.tool) ? editor.
 
 function buildToolbar() {
   for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => editor.setTool(b.dataset.tool));
-  $('customColor').addEventListener('input', (e) => pickColor(e.target.value));
+  wireColorPanel();
   $('undo').addEventListener('click', () => editor.undo());
   $('redo').addEventListener('click', () => editor.redo());
   $('imageBtn').addEventListener('click', () => $('imageFile').click());
@@ -609,6 +611,117 @@ function pickColor(color) {
   if (editor.tool !== t) editor.setTool(t);
   editor.setStyle(t, { color });
   if (editing) { editing.color = color; editing.el.style.color = color; editing.el.focus(); }
+}
+
+// ---- another colour: the wheel ----------------------------------------------------
+
+/** The wheel's colour while it is open: hue, saturation, brightness (colorwheel.js). */
+let hsv = { h: 0, s: 1, v: 1 };
+
+function recentColors() {
+  try { return JSON.parse(localStorage.getItem(RECENT) ?? '[]').map(normalHex).filter(Boolean); } catch { return []; }
+}
+
+/** Take a colour from the wheel: for the tool, or for the selection. */
+function useColor(color) {
+  pickColor(color);
+  localStorage.setItem(RECENT, JSON.stringify(remember(recentColors(), color)));
+  showRecent();
+}
+
+function showRecent() {
+  $('recentColors').replaceChildren(...recentColors().map((c) => {
+    const b = button('swatch', c, false, () => { hsv = hexToHsv(c); showWheel(); useColor(c); });
+    b.style.setProperty('--c', c);
+    return b;
+  }));
+}
+
+/** Show `hsv` on the wheel, the slider, the preview and the hex field. */
+function showWheel(hex = true) {
+  const color = hsvToHex(hsv.h, hsv.s, hsv.v);
+  const panel = $('colorPanel'), wheel = $('wheel');
+  panel.style.setProperty('--c', color);
+  panel.style.setProperty('--full', hsvToHex(hsv.h, hsv.s, 1));
+  const r = wheel.clientWidth / 2;
+  const p = wheelPoint(hsv.h, hsv.s, r);
+  $('wheelThumb').style.left = `${r + p.x}px`;
+  $('wheelThumb').style.top = `${r + p.y}px`;
+  wheel.setAttribute('aria-valuetext', color);
+  $('brightness').value = String(Math.round(hsv.v * 100));
+  if (hex) $('colorHex').value = color;
+  return color;
+}
+
+function toggleColor(show = $('colorPanel').hidden) {
+  const panel = $('colorPanel'), btn = $('customBtn');
+  panel.hidden = !show;
+  btn.setAttribute('aria-expanded', String(show));
+  if (!show) return;
+  // under the rainbow button, inside the window
+  const r = btn.getBoundingClientRect();
+  panel.style.top = `${r.bottom + 10}px`;
+  panel.style.left = `${Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, r.left + r.width / 2 - panel.offsetWidth / 2))}px`;
+  const old = hsv;
+  hsv = hexToHsv(editor.styles[styleTool()].color);
+  if (!hsv.s) hsv.h = old.h; // a grey has no hue: keep the last one
+  showWheel();
+  showRecent();
+}
+
+function wireColorPanel() {
+  $('customBtn').addEventListener('click', () => toggleColor());
+  const wheel = $('wheel');
+  let dragging = null;
+  const at = (e) => {
+    const r = wheel.getBoundingClientRect();
+    ({ h: hsv.h, s: hsv.s } = wheelAt(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2, r.width / 2));
+    showWheel();
+  };
+  wheel.addEventListener('pointerdown', (e) => {
+    if (dragging !== null) return;
+    e.preventDefault();
+    wheel.focus();
+    dragging = e.pointerId;
+    wheel.setPointerCapture(e.pointerId);
+    // from a dark grey (black ink), a colour on the wheel means that colour, not a near-black
+    if (hsv.s < 0.35 && hsv.v < 0.4) hsv.v = 1;
+    at(e);
+  });
+  wheel.addEventListener('pointermove', (e) => { if (e.pointerId === dragging) at(e); });
+  const end = (e) => {
+    if (e.pointerId !== dragging) return;
+    dragging = null;
+    if (e.type === 'pointerup') useColor(showWheel());
+  };
+  wheel.addEventListener('pointerup', end);
+  wheel.addEventListener('pointercancel', end);
+  wheel.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 15 : 5;
+    if (e.key === 'ArrowLeft') hsv.h = (hsv.h + 360 - step) % 360;
+    else if (e.key === 'ArrowRight') hsv.h = (hsv.h + step) % 360;
+    else if (e.key === 'ArrowUp') hsv.s = Math.min(1, hsv.s + step / 100);
+    else if (e.key === 'ArrowDown') hsv.s = Math.max(0, hsv.s - step / 100);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    useColor(showWheel());
+  });
+  $('brightness').addEventListener('input', (e) => { hsv.v = Number(e.target.value) / 100; showWheel(); });
+  $('brightness').addEventListener('change', () => useColor(showWheel()));
+  $('colorHex').addEventListener('input', (e) => {
+    const c = normalHex(e.target.value);
+    if (!c) return;
+    const old = hsv;
+    hsv = hexToHsv(c);
+    if (!hsv.s) hsv.h = old.h;
+    showWheel(false);
+  });
+  $('colorHex').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const c = normalHex(e.target.value);
+    if (c) useColor(c); else e.target.value = showWheel();
+  });
 }
 
 function pickSize(size) {
@@ -635,11 +748,12 @@ function updateToolbar() {
   const canvas = $('board');
   canvas.className = `board tool-${editor.tool}`;
   updateCursor();
-  const custom = $('customColor').parentElement;
+  const custom = $('customBtn');
   if (editor.tool === 'eraser') {
     // the eraser's options take the colours' place
     const { mode, size } = editor.eraser;
     custom.hidden = true;
+    toggleColor(false);
     $('swatches').replaceChildren(
       button('mode', 'erase whole strokes', mode === 'stroke', () => editor.setEraser({ mode: 'stroke' }), 'strokes'),
       button('mode', 'erase only where the eraser passes', mode === 'partial', () => editor.setEraser({ mode: 'partial' }), 'partial'),
@@ -670,6 +784,7 @@ function updateToolbar() {
   }
   if (editor.tool === 'laser' || editor.tool === 'pan') {
     custom.hidden = true;
+    toggleColor(false);
     $('swatches').replaceChildren();
     $('sizes').replaceChildren();
     return;
@@ -684,7 +799,6 @@ function updateToolbar() {
     b.style.setProperty('--c', c);
     return b;
   }));
-  $('customColor').value = style.color;
   // a colour of none of the swatches: the rainbow ring shows it is chosen
   custom.classList.toggle('on', !recolour && !colors.includes(style.color));
   custom.style.setProperty('--c', style.color);
@@ -861,6 +975,7 @@ function wireCanvas(canvas) {
     e.preventDefault(); // no autoscroll, and focus stays where ui.js puts it
     toggleBoards(false);
     toggleShare(false);
+    toggleColor(false);
     document.activeElement?.blur?.();
     active = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
@@ -954,7 +1069,7 @@ function onKeyDown(e) {
   }
   if (e.key === '!' || (e.shiftKey && e.code === 'Digit1')) return act(() => editor.zoomToFit());
   if (e.key === 'Delete' || e.key === 'Backspace') return act(() => editor.deleteSelection());
-  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); return act(() => editor.clearSelection()); }
+  if (e.key === 'Escape') { toggleBoards(false); toggleShare(false); toggleColor(false); return act(() => editor.clearSelection()); }
   const tools = { p: 'pen', h: 'highlighter', e: 'eraser', s: 'lasso', l: 'lasso', t: 'text', k: 'laser' };
   if (tools[k] && !e.shiftKey && !(readOnly() && !['pan', 'laser'].includes(tools[k]))) act(() => editor.setTool(tools[k]));
 }
