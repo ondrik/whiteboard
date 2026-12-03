@@ -80,11 +80,11 @@ shares and whose GitHub sign-in it is meant to reuse (milestone 2).
 
 ## Hosting
 
-For now `https://ondrik.github.io/whiteboard/`, published from `ondrik/whiteboard` by
-`.github/workflows/pages.yml`. That origin is shared with Ondra's other Pages sites (and so
-are its IndexedDB and local storage, whose keys are prefixed `whiteboard:`). Before GitHub
-sign-in is added, the site moves to an origin of its own (like `meditor-app.github.io`), so
-that tokens are not shared with other pages.
+`https://whiteboard-app.github.io/`, published from `whiteboard-app/whiteboard-app.github.io`
+by `.github/workflows/pages.yml` (like meditor at `meditor-app.github.io`). The origin is the
+site's own, so its IndexedDB, local storage (keys still prefixed `whiteboard:`) and, later,
+GitHub tokens are not shared with other pages. The relay accepts only this origin and
+localhost (`ALLOWED_ORIGINS` in `worker/wrangler.toml`).
 
 ## Workflow
 

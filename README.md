@@ -6,7 +6,7 @@ An infinite board to write and draw on, in the browser: a pen that follows your 
 pressure, a highlighter, an eraser and a lasso, on paper that never ends. One static page,
 no installation, no account; your boards stay in your browser.
 
-**→ <https://ondrik.github.io/whiteboard/>**
+**→ <https://whiteboard-app.github.io/>**
 
 ## Using it
 
